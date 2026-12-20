@@ -938,3 +938,20 @@ for neither option, `terrain` for terrain-aware lots, `diverse` for biome
 diversity or `regional` for both. For example, run
 `rme_world_plan regional-test 42 256 organic 6 smooth 70 regional`.
 Use `--help` to list arguments without generating files.
+
+### Staggered village lots
+
+Choose **Staggered village lots** in the settlement layout selector or set
+`world.layout` to `organic` and `world.staggeredLots` to `true`. The option
+defaults to false and cannot be combined with city blocks. Try
+`data/procedural/recipes/example_staggered_villages_1098.json` or compare
+`rme_world_plan sample 42 256 staggered 6 smooth 70 regional` with the same
+command using `organic` and another output prefix.
+
+For each radial site the planner tries two seed-dependent lateral offsets
+of two to five grid steps. A radial candidate is still available when nearby
+terrain or an existing road prevents placement. Terrain-aware ranking adds a
+small cost to radial sites. Every candidate uses the existing blueprint,
+clearance, slope and entrance-routing checks. Changing layout can change the
+building mix, routes and decorations. The setting does not move authored
+plaza anchors or change the shape of imported building templates.

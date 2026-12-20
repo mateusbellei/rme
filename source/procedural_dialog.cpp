@@ -554,7 +554,8 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	auto* settlementLayout = new wxChoice(content, wxID_ANY);
 	settlementLayout->Append("Organic village lots");
 	settlementLayout->Append("City street blocks");
-	settlementLayout->SetSelection(worldSettings.settings.settlementLayout == WorldGen::SettlementLayout::Blocks ? 1 : 0);
+	settlementLayout->Append("Staggered village lots");
+	settlementLayout->SetSelection(worldSettings.settings.staggeredLots ? 2 : worldSettings.settings.settlementLayout == WorldGen::SettlementLayout::Blocks ? 1 : 0);
 	grid->Add(settlementLayout, 1, wxEXPAND);
 	const auto& settings = worldSettings.settings;
 	auto* sea = spin("Sea level (2000-6500):", 2000, 6500, settings.seaLevel);
@@ -671,6 +672,7 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 		return;
 	}
 	GenerationWorld candidate = worldSettings;
+	candidate.settings.staggeredLots = settlementLayout->GetSelection() == 2;
 	candidate.settings.settlementLayout = settlementLayout->GetSelection() == 1 ? WorldGen::SettlementLayout::Blocks : WorldGen::SettlementLayout::Organic;
 	candidate.settings.shape = shape->GetSelection() == 1 ? WorldGen::LandShape::Archipelago : WorldGen::LandShape::Continent;
 	candidate.settings.seaLevel = sea->GetValue();

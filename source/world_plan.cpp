@@ -387,8 +387,10 @@ namespace WorldGen {
 			return !IsWater(cell.terrain) && cell.terrain != Terrain::Mountain && !(cell.flags & (Reserved | Wall));
 		}
 
+		using RoadChanges = std::vector<std::pair<int, Cell>>;
+
 		// Weighted shortest paths avoid mountains and water; rivers may be bridged.
-		bool Road(Plan& plan, Point from, Point to, Control& control) {
+		bool Road(Plan& plan, Point from, Point to, Control& control, RoadChanges* changes = nullptr) {
 			const auto& s = plan.settings;
 			auto& cells = plan.layers[0].cells;
 			const int start = int(plan.Index(from)), end = int(plan.Index(to));
@@ -458,7 +460,9 @@ namespace WorldGen {
 						if (!Inside(nx, ny, s.width, s.height)) {
 							continue;
 						}
-						Cell& c = cells[size_t(ny) * s.width + nx];
+						const int index = ny * s.width + nx;
+						Cell& c = cells[index];
+						const Cell before = c;
 						if (c.terrain == Terrain::River) {
 							c.terrain = Terrain::Bridge;
 						} else if ((DryBuildable(c) || (s.mountainPasses && c.terrain==Terrain::Mountain && !(c.flags & Reserved))) && c.terrain != Terrain::Plaza) {
@@ -466,6 +470,9 @@ namespace WorldGen {
 						}
 						if (c.terrain == Terrain::Road || c.terrain == Terrain::Bridge) {
 							c.flags |= Reserved;
+						}
+						if (changes && (before.terrain != c.terrain || before.flags != c.flags)) {
+							changes->emplace_back(index, before);
 						}
 					}
 				}
@@ -674,7 +681,7 @@ namespace WorldGen {
 					for (size_t i = 0; i < joined.size(); ++i) reachable[i] = !joined[i];
 					joined[regionStart] = true;
 					++count;
-					plan.warnings.push_back("A separate settlement road network is required by water or impassable terrain.");
+					if (!s.maxBridgeSpan) plan.warnings.push_back("A separate settlement road network is required by water or impassable terrain.");
 					continue;
 				}
 				if (!Road(plan, plan.settlements[bestA].center, plan.settlements[bestB].center, control)) {
@@ -705,6 +712,7 @@ namespace WorldGen {
 					return false;
 				}
 				// Organic radial lots or compact street blocks, always connected to the plaza.
+				RoadChanges pendingRoad;
 				auto lots=SettlementLots(plan,town,t+1);
                 if(s.terrainAwareLots) {
                     // Snapshot scores before placing any building in this town. Avoid
@@ -831,7 +839,17 @@ namespace WorldGen {
 					}
 					bool access = false;
 					if (s.settlementLayout == SettlementLayout::Blocks && plan.Contains(slot.frontage) && plan.Contains(slot.junction)) {
-						access = Road(plan, slot.junction, town.center, control) && Road(plan, slot.frontage, slot.junction, control) && Road(plan, approach, slot.frontage, control);
+						// Later legs must see the cheaper roads laid by earlier legs. A failed
+						// search paints nothing, so only the first two legs can need rollback.
+						pendingRoad.clear();
+						access = Road(plan, slot.junction, town.center, control, &pendingRoad) &&
+							Road(plan, slot.frontage, slot.junction, control, &pendingRoad) &&
+							Road(plan, approach, slot.frontage, control);
+						if (!access) {
+							for (auto it = pendingRoad.rbegin(); it != pendingRoad.rend(); ++it) {
+								cells[it->first] = it->second;
+							}
+						}
 					} else if (s.settlementLayout == SettlementLayout::Organic) {
 						access = Road(plan, approach, town.center, control);
 					}
@@ -1040,6 +1058,135 @@ namespace WorldGen {
 				for(size_t i=0;i<labels.size();++i) if(labels[i]>=0 && !supported[labels[i]] && (upper.cells[i].flags & Highland)) upper.cells[i]=Cell{};
 			}
 			return true;
+		}
+
+		// Find straight shore-to-shore crossings only after lots and landings are final.
+		// Each walkable region with a plaza or an outdoor landing gets one flood.
+		// Parents provide a safe approach without carving through existing structures.
+		void ConnectShores(Plan& plan, Control& control) {
+			const auto& s = plan.settings;
+			const int w = s.width, h = s.height;
+			auto& cells = plan.layers.front().cells;
+			std::vector<int> owner(cells.size(), -1), parent(cells.size(), -1), distance(cells.size());
+			std::vector<int> roots, queue;
+			auto accessible = [](const Cell& c) {
+				return IsWalkable(c) && c.terrain != Terrain::BuildingFloor && !(c.flags & Connection);
+			};
+			auto visit = [&](Point site, bool allowLandings) {
+				if (!Interior(site, w, h)) return;
+				const int first = int(plan.Index(site));
+				if (owner[first] >= 0 || !accessible(cells[first])) return;
+				const int id = int(roots.size());
+				roots.push_back(id);
+				owner[first] = id;
+				queue.clear();
+				queue.push_back(first);
+				for (size_t q = 0; q < queue.size(); ++q) {
+					if ((q & 4095) == 0) control.Poll();
+					const int at = queue[q];
+					for (auto d : kDirections) {
+						const Point p { at % w + d.x, at / w + d.y };
+						if (!Interior(p, w, h)) continue;
+						const int next = int(plan.Index(p));
+						if (owner[next] >= 0 || !accessible(cells[next])) continue;
+						const auto& tile = cells[next];
+						if (!allowLandings && (tile.flags & Reserved) && tile.terrain != Terrain::Road &&
+							tile.terrain != Terrain::Plaza && tile.terrain != Terrain::Bridge) continue;
+						owner[next] = id;
+						parent[next] = at;
+						distance[next] = distance[at] + 1;
+						queue.push_back(next);
+					}
+				}
+			};
+			// Prefer paintable approaches over reserved lawns and landing pads.
+			for (const auto& town : plan.settlements) visit(town.center, false);
+			const int townRegions = int(roots.size());
+			for (const auto& link : plan.links) {
+				if (link.lowerOffsetZ == 0) visit(link.lowerArrival, true);
+				if (link.upperOffsetZ == 0) visit(link.upperArrival, true);
+			}
+			if (roots.size() < 2) return;
+
+			// Keep one candidate per pair. A shorter span wins, then shorter
+			// approaches and finally row-major coordinates for stable replay.
+			using Span = std::tuple<int, int, int, int>;
+			std::map<std::pair<int, int>, Span> best;
+			for (int y = 1; y < h - 1; ++y) {
+				control.Poll();
+				for (int x = 1; x < w - 1; ++x) {
+					const int from = y * w + x;
+					if (owner[from] < 0) continue;
+					for (const int step : { 1, w }) {
+						int to = from + step;
+						int length = 0;
+						const int limit = std::min(s.maxBridgeSpan, step == 1 ? w - 3 - x : h - 3 - y);
+						while (length < limit && IsWater(cells[to].terrain) && !cells[to].flags) {
+							++length;
+							to += step;
+						}
+						if (!length || owner[to] < 0 || owner[to] == owner[from]) continue;
+						const auto key = std::minmax(owner[from], owner[to]);
+						const Span candidate { length, distance[from] + distance[to], from, to };
+						const auto found = best.find(key);
+						if (found == best.end() || candidate < found->second) best[key] = candidate;
+					}
+				}
+			}
+			std::vector<Span> spans;
+			for (const auto& pair : best) spans.push_back(pair.second);
+			std::sort(spans.begin(), spans.end());
+			auto root = [&](int i) {
+				while (roots[i] != i) {
+					roots[i] = roots[roots[i]];
+					i = roots[i];
+				}
+				return i;
+			};
+			int remaining = int(roots.size());
+			auto join = [&](int a, int b) {
+				a = root(a);
+				b = root(b);
+				if (a != b) { roots[b] = a; --remaining; }
+			};
+			// Outdoor stairs can already be in walking distance of a town even
+			// when their protected landing is not a road.
+			for (int i = 0; i < int(owner.size()); ++i) {
+				if ((i & 16383) == 0) control.Poll();
+				if (owner[i] < townRegions) continue;
+				for (int neighbor : { i - 1, i + 1, i - w, i + w }) {
+					if (owner[neighbor] >= 0) join(owner[i], owner[neighbor]);
+				}
+			}
+			for (const auto& span : spans) {
+				control.Poll();
+				const int from = std::get<2>(span), to = std::get<3>(span);
+				const int a = root(owner[from]), b = root(owner[to]);
+				if (a == b) continue;
+				const int step = (to - from) / (std::get<0>(span) + 1);
+				for (int at = from + step; at != to; at += step) {
+					// Crossing decks and adjacent landings also create physical links.
+					if (owner[at] >= 0) join(a, owner[at]);
+					for (int neighbor : { at - 1, at + 1, at - w, at + w }) {
+						if (owner[neighbor] >= 0 && (cells[neighbor].terrain == Terrain::Bridge ||
+							cells[neighbor].terrain == Terrain::Road || cells[neighbor].terrain == Terrain::Plaza))
+							join(a, owner[neighbor]);
+					}
+					owner[at] = a;
+					cells[at].terrain = Terrain::Bridge;
+					cells[at].flags |= Reserved;
+				}
+				for (int start : { from, to }) {
+					for (int at = start; at >= 0; at = parent[at]) {
+						if (!DryBuildable(cells[at])) continue;
+						cells[at].terrain = Terrain::Road;
+						cells[at].flags |= Reserved;
+					}
+				}
+				join(a, b);
+				if (remaining == 1) break;
+			}
+			if (remaining > 1) plan.warnings.push_back("Some towns or surface landings remain separated. Check the coast and maximum bridge span.");
 		}
 
 		bool BuildVertical(Plan& plan, std::string& error, Control& control) {
@@ -1307,6 +1454,10 @@ namespace WorldGen {
 			error = "World dimensions must be 32..4096 with at most 4,194,304 surface cells.";
 			return false;
 		}
+		if (s.maxBridgeSpan < 0 || s.maxBridgeSpan > 64) {
+			error = "maxBridgeSpan must be between 0 (disabled) and 64 water tiles.";
+			return false;
+		}
 		if (s.staggeredLots && s.settlementLayout != SettlementLayout::Organic) {
 			error = "Staggered lots require an organic settlement layout.";
 			return false;
@@ -1391,6 +1542,10 @@ namespace WorldGen {
 			if (!BuildVertical(plan, error, control)) {
 				plan = Plan();
 				return false;
+			}
+			if (settings.maxBridgeSpan > 0) {
+				control.Stage("Connecting island shores", 99, 100);
+				ConnectShores(plan, control);
 			}
 			control.Stage("World planned", 100, 100);
 			return true;
@@ -1770,6 +1925,7 @@ namespace WorldGen {
 		add(plan.settings.caveDepth);
 		add(plan.settings.caveFill);
 		add(plan.settings.roadWidth);
+		if (plan.settings.maxBridgeSpan) { string("max-bridge-span"); add(plan.settings.maxBridgeSpan); }
 		add(uint32_t(plan.settings.settlementLayout));
 		add(uint32_t(plan.catalog.size()));
 		for (const auto& blueprint : plan.catalog) {

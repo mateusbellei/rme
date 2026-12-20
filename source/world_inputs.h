@@ -8,6 +8,7 @@ namespace WorldGen {
 	bool DecodeHeightmap(const wxImage& image, int width, int height, GeographyInput& input, wxString& error);
 	bool DecodeBiomeHints(const wxImage& image, int width, int height, GeographyInput& input, wxString& error);
 	bool DecodeNatureMask(const wxImage& image, int width, int height, std::vector<uint8_t>& mask, wxString& error);
+	bool ExportNatureMask(const wxString& path, int width, int height, const std::vector<uint8_t>& mask, wxString& error);
 	bool DecodeLandMask(const wxImage& image, int width, int height, GeographyInput& input, wxString& error);
 	// Inspect PNG IHDR dimensions and file budget before invoking the decoder.
 	bool LoadWorldPNG(const wxString& path, wxImage& image, wxString& error);

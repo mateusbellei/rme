@@ -7,6 +7,7 @@
 #include "town.h"
 #include <wx/file.h>
 #include "procedural_json.h"
+#include "procedural_recipe.h"
 #include "procedural_common.h"
 #include "procedural_legend.h"
 #include "editor.h"
@@ -1132,6 +1133,10 @@ namespace WorldEditor {
 	bool BuildPlan(Editor& editor, const GenerationSpec& spec, GenerationSpec& resolved, WorldGen::Plan& plan, wxString& error, const WorldGen::ProgressCallback& progress) {
 		error.clear();
 		resolved = spec;
+		if (spec.useSelection && !spec.world.natureMaskPath.empty()) {
+			error = "A local nature mask needs its saved region. Disable useSelection.";
+			return false;
+		}
 		// World floors have their own bounds; legacy elevation is unrelated.
 		resolved.elevation.maxLevels = 0;
 		if (!ProceduralCommon::ResolveRegion(editor, resolved, error)) {
@@ -1184,6 +1189,11 @@ namespace WorldEditor {
 		}
 		if (!WorldGen::Build(settings, plan, buildError, &catalog, &input, progress)) {
 			error = wxstr(buildError);
+			return false;
+		}
+		if (!resolved.world.natureMask.empty() && !plan.FindLayer(resolved.world.natureFloor)) {
+			error = wxString::Format("Nature mask floor offset %d (natureFloor) is missing. Choose an existing floor between %d and %d.",
+				resolved.world.natureFloor, WorldGen::HighestOffset(plan), settings.caveDepth);
 			return false;
 		}
 		if (resolved.region.z + WorldGen::HighestOffset(plan) < 0) { error = "Requested roofs/highlands exceed the map z range."; return false; }
@@ -1251,6 +1261,7 @@ namespace WorldEditor {
 		}
 		// No editor tile changed during preparation. One action owns each replacement
 		// exactly once, so generation, borders, walls and travel undo together.
+		Position focus = PositionFor(resolved, { resolved.region.width / 2, resolved.region.height / 2 }, 0);
 		std::unique_ptr<BatchAction> batch(editor.actionQueue->createBatch(ACTION_DRAW));
 		std::unique_ptr<Action> action(editor.actionQueue->createAction(batch.get()));
 		for (const auto& layer : plan.layers) {
@@ -1261,6 +1272,7 @@ namespace WorldEditor {
 					}
 					const auto pos = PositionFor(resolved, { x, y }, layer.offsetZ);
 					if (!SelectedNature(resolved,plan,x,y,layer.offsetZ)) continue;
+					if (!result.changedTiles && !resolved.world.natureMask.empty()) focus = pos;
 					Tile* tile = scratch.swapTile(pos, nullptr);
 					tile->setLocation(editor.map.createTileL(pos));
 					action->addChange(newd Change(tile));
@@ -1276,7 +1288,7 @@ namespace WorldEditor {
 			*stats = result;
 		}
 		if (g_gui.GetCurrentEditor() == &editor) {
-			g_gui.SetScreenCenterPosition(PositionFor(resolved, { resolved.region.width / 2, resolved.region.height / 2 }, 0));
+			g_gui.SetScreenCenterPosition(focus);
 		}
 		g_gui.RefreshView();
 		wxString status = wxString::Format("World generated: %u tiles, %u doodads, %u furniture (%u optional placements skipped).", unsigned(result.changedTiles), unsigned(result.doodads), unsigned(result.furniture), unsigned(result.skippedDoodads + result.skippedFurniture));
@@ -1340,7 +1352,6 @@ namespace WorldEditor {
 					const uint32_t amount = uint32_t(value) * 255 / 10000;
 					color = view == PreviewLayer::Moisture ? (amount << 8) | 0xFF : (view == PreviewLayer::Temperature ? (amount << 16) | ((255 - amount) << 8) : amount * 0x010101);
 				}
-				if(scope && scope->world.natureMask.size()==layer->cells.size() && !SelectedNature(*scope,plan,x,y,floor)) color=((color>>16)/4<<16)|(((color>>8)&255)/4<<8)|((color&255)/4);
 				image.SetRGB(x, y, uint8_t(color >> 16), uint8_t(color >> 8), uint8_t(color));
 				image.SetAlpha(x, y, cell.terrain == WorldGen::Terrain::Void ? 0 : 255);
 			}
@@ -1373,6 +1384,17 @@ namespace WorldEditor {
 				}
 			}
 		}
+		// Apply the scope last, so overlays cannot brighten protected rooms or furniture.
+		if (scope && scope->world.natureMask.size() == layer->cells.size()) {
+			auto* rgb = image.GetData();
+			for (int y = 0; y < plan.settings.height; ++y) {
+				for (int x = 0; x < plan.settings.width; ++x, rgb += 3) {
+					if (!SelectedNature(*scope, plan, x, y, floor)) {
+						for (int channel = 0; channel < 3; ++channel) rgb[channel] /= 4;
+					}
+				}
+			}
+		}
 		return image;
 	}
 
@@ -1380,6 +1402,10 @@ namespace WorldEditor {
 		const auto report = WorldGen::Validate(plan);
 		if (plannedTiles) *plannedTiles = report.plannedTiles;
 		wxString text = wxString::Format("Seed %u | Algorithm %u | Plan %llu\n%d x %d | %u settlements | %u buildings | %u floors | %u planned vertical connections\nLand: %u tiles | Water: %u tiles | Roads/bridges: %u tiles\nYellow: travel endpoints; magenta: entrances; cyan: furniture anchors; brown: roofs; dark gray: walls. Actual furniture placement is validated against client brushes.", unsigned(plan.settings.seed), unsigned(WorldGen::AlgorithmVersion), static_cast<unsigned long long>(WorldGen::Fingerprint(plan)), plan.settings.width, plan.settings.height, unsigned(plan.settlements.size()), unsigned(plan.buildings.size()), unsigned(plan.layers.size()), unsigned(plan.links.size()), unsigned(report.landTiles), unsigned(report.waterTiles), unsigned(report.roadTiles));
+		if (report.settlementRoadNetworks > 1) {
+			text = wxString::Format("Separate roads (%d networks). Largest joins %d of %u towns. Check Towns and roads for island bridges.\n",
+				report.settlementRoadNetworks, report.largestRoadNetworkTowns, unsigned(plan.settlements.size())) + text;
+		}
 		text += wxString::Format("\nSettlement biomes: %d | Road networks: %d | Largest network: %d towns", report.settlementBiomes, report.settlementRoadNetworks, report.largestRoadNetworkTowns);
 		text << wxString::Format("\nPlanned tiles (all floors): %llu | Editor budget: %llu.", static_cast<unsigned long long>(report.plannedTiles), static_cast<unsigned long long>(DefaultTileBudget));
 		if (report.plannedTiles > DefaultTileBudget) {
@@ -1632,19 +1658,37 @@ namespace WorldEditor {
         next->roadChanges.assign(cells.size(),0);
         if(options.connectPaths && !next->analysis.connections.empty() && !profile.road){error="The analysis profile needs roadBrush to improve path gaps.";return false;}
         std::vector<WorldExisting::Connection> accepted;
+        std::vector<WorldGen::Point> roadCells;
         for(const auto& connection:next->analysis.connections) {
             bool valid=true;
             for(const auto p:connection.cells){const auto* tile=editor.map.getTile(PositionFor(spec,p,0));if(!tile || !tile->items.empty())valid=false;}
             if(!valid)continue;
             for(const auto p:connection.cells) {
-                const auto pos=PositionFor(spec,p,0);auto* tile=next->scratch.getTile(pos);ScopedMTRandom random(CellSeed(spec.seed,p.x,p.y,r.z,301));profile.road->draw(&next->scratch,tile,nullptr);tile->update();
-                if(spec.pipeline.borderizeAfter)GroundBrush::doBorders(&next->scratch,tile);
+                const size_t i=size_t(p.y)*r.width+p.x;
+                if(next->roadChanges[i])continue; // Two connections can share part of a path.
+                auto* tile=next->scratch.getTile(PositionFor(spec,p,0));
+                ScopedMTRandom random(CellSeed(spec.seed,p.x,p.y,r.z,301));
+                profile.road->draw(&next->scratch,tile,nullptr);
                 tile->update();
-                if(!TileWalkable(tile) || !tile->ground || tile->ground->isComplex() || !WorldExisting::Road(ExistingTerrain(tile,profile))){error="The chosen path material must produce recognized walkable road ground.";return false;}
-                for(const auto* item:tile->items)if(!item->isBorder() || item->isComplex() || g_items[item->getID()].isGroundTile() || g_items[item->getID()].isFloorChange() || g_items[item->getID()].isTeleport() || g_items[item->getID()].isMetaItem()){error="Path borders must be ordinary nonblocking border items.";return false;}
-                const size_t i=size_t(p.y)*r.width+p.x;layer.cells[i].terrain=WorldGen::Terrain::Road;layer.cells[i].flags=WorldGen::Reserved;next->roadChanges[i]=1;
+                next->roadChanges[i]=1;
+                roadCells.push_back(p);
             }
             accepted.push_back(connection);
+        }
+        // Borders read all eight neighboring grounds. Finish every route first,
+        // then border only the new tiles, leaving authored endpoints untouched.
+        for(const auto p:roadCells) {
+            auto* tile=next->scratch.getTile(PositionFor(spec,p,0));
+            if(spec.pipeline.borderizeAfter) {
+                ScopedMTRandom random(CellSeed(spec.seed,p.x,p.y,r.z,303));
+                GroundBrush::doBorders(&next->scratch,tile);
+                tile->update();
+            }
+            if(!TileWalkable(tile) || !tile->ground || tile->ground->isComplex() || !WorldExisting::Road(ExistingTerrain(tile,profile))){error="The chosen path material must produce recognized walkable road ground.";return false;}
+            for(const auto* item:tile->items)if(!item->isBorder() || item->isComplex() || g_items[item->getID()].isGroundTile() || g_items[item->getID()].isFloorChange() || g_items[item->getID()].isTeleport() || g_items[item->getID()].isMetaItem()){error="Path borders must be ordinary nonblocking border items.";return false;}
+            auto& cell=layer.cells[size_t(p.y)*r.width+p.x];
+            cell.terrain=WorldGen::Terrain::Road;
+            cell.flags=WorldGen::Reserved;
         }
         next->analysis.connections=std::move(accepted);
         WorldGen::DecorationEnvironment environment;
@@ -1704,8 +1748,18 @@ namespace WorldEditor {
         if(!s.unknown.empty()){text+="\nUnknown ground IDs (preserved):";size_t shown=0;for(const auto& [id,count]:s.unknown){if(shown++==12){text+=" ...";break;}text+=wxString::Format(" %d (%llu)",id,(unsigned long long)count);}}
         return text;
     }
+    bool ExistingPreview::checkExportPath(const wxString& path, const wxString& activeRecipe, wxString& error) const {
+        if (!prepared) {
+            error = "No existing-map analysis to export.";
+            return false;
+        }
+        // The resolved spec also includes the palette inherited from the analysis profile.
+        return ProceduralRecipe::CheckEditorOutput(path, g_gui.GetProceduralDataDirectory(), prepared->spec,
+            activeRecipe, prepared->options.profilePath, error);
+    }
+
     bool ExportExisting(const ExistingPreview& preview,const wxString& path,wxString& error) {
-        if(!preview.prepared){error="No existing-map analysis to export.";return false;}
+        if (!preview.checkExportPath(path, {}, error)) return false;
         const auto& s=*preview.prepared;json::mObject report;report["schemaVersion"]=1;report["source"]="existing-map";report["fingerprint"]=std::to_string(s.baseline);
         report["description"]=nstr(DescribeExisting(preview));
         report["seed"]=json::mValue(uint64_t(s.spec.seed));report["objectSeed"]=json::mValue(uint64_t(s.requestedObjectSeed));report["effectiveObjectSeed"]=json::mValue(uint64_t(s.spec.world.objectSeed.value_or(s.spec.seed)));

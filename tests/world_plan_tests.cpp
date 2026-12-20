@@ -730,6 +730,66 @@ static void TestComposedPlaces() {
 	Check(crossing && Fingerprint(plan)!=Fingerprint(replay),"Pass option must create actual road tiles through a blocking ridge");
 }
 
+static void TestRejectedBlockAccess() {
+	Settings s;
+	s.width = s.height = 64;
+	s.riverCount = 0;
+	s.settlementCount = 1;
+	s.settlementAnchors = {{32, 32}};
+	s.settlementLayout = SettlementLayout::Blocks;
+	s.roadWidth = 3;
+	const BlueprintCatalog catalog { DefaultBlueprints().front() };
+	GeographyInput input;
+	input.elevation.assign(64 * 64, 6000);
+	input.biomes.assign(64 * 64, Terrain::Mountain);
+	auto clear = [&](int x0, int y0, int x1, int y1) {
+		for (int y = y0; y <= y1; ++y) {
+			for (int x = x0; x <= x1; ++x) input.biomes[y * s.width + x] = Terrain::Grass;
+		}
+	};
+	auto checkSameSurface = [](const Plan& baseline, const Plan& candidate, const char* message) {
+		const auto& before = baseline.FindLayer(0)->cells;
+		const auto& after = candidate.FindLayer(0)->cells;
+		Check(std::equal(before.begin(), before.end(), after.begin(), after.end(), [](const Cell& a, const Cell& b) {
+			return a.terrain == b.terrain && a.flags == b.flags;
+		}), message);
+	};
+	// A single hut lot beyond the plaza. Its route must cross the junction at
+	// (44,32), the frontage at (44,38) and finally the approach at (47,38).
+	clear(28, 28, 36, 36);
+	clear(37, 32, 44, 34);
+	clear(44, 38, 44, 38);
+	clear(47, 35, 53, 41);
+	Plan baseline, candidate;
+	std::string error;
+	for (int leg = 2; leg <= 3; ++leg) {
+		if (leg == 3) clear(44, 35, 44, 37);
+		s.buildingsPerSettlement = 0;
+		Check(Build(s, baseline, error, &catalog, &input), "Isolated plaza baseline must build");
+		s.buildingsPerSettlement = 1;
+		Check(Build(s, candidate, error, &catalog, &input) && Validate(candidate).valid, "An unreachable lot must leave a valid settlement");
+		Check(candidate.buildings.empty(), "The disconnected lot must be rejected");
+		checkSameSurface(baseline, candidate, "Rejected block lots must leave no partial roads or reservations");
+	}
+	clear(45, 38, 46, 38);
+	Check(Build(s, candidate, error, &catalog, &input) && Validate(candidate).valid && candidate.buildings.size() == 1, "Opening the final approach must connect the lot");
+	for (const auto point : { Point{44, 32}, Point{44, 38}, Point{47, 38} }) {
+		const auto& cell = candidate.FindLayer(0)->cells[candidate.Index(point)];
+		Check(cell.terrain == Terrain::Road && (cell.flags & Reserved), "Accepted block lots retain all three road segments");
+	}
+
+	// The northern lot shares the junction. Rejecting its southern neighbor
+	// must not remove the northern road or leave a branch to the south.
+	clear(44, 26, 44, 31);
+	clear(45, 26, 46, 26);
+	clear(47, 23, 53, 29);
+	input.biomes[38 * s.width + 46] = Terrain::Mountain;
+	Check(Build(s, baseline, error, &catalog, &input) && baseline.buildings.size() == 1, "The northern lot must have street access");
+	s.buildingsPerSettlement = 2;
+	Check(Build(s, candidate, error, &catalog, &input) && Validate(candidate).valid && candidate.buildings.size() == 1, "Only the northern lot should fit");
+	checkSameSurface(baseline, candidate, "Rejecting a neighboring lot must preserve the shared road");
+}
+
 static void TestSeparatedRoadNetworks() {
 	Settings s;
 	s.width = s.height = 128;
@@ -785,7 +845,61 @@ static void TestIslandRoadMatrix() {
 		Check(plan.buildings.size() == 12 && plan.links.size() == 12, "All modular buildings retain upstairs access");
 		for (int y = 0; y < 160; ++y) Check(IsWater(plan.FindLayer(0)->cells[y * 160 + 80].terrain), "Keep the sea channel intact");
 		Check(Build(s, replay, error, nullptr, &input) && Fingerprint(plan) == Fingerprint(replay), "Island plans replay exactly");
+		auto limited = s;
+		limited.maxBridgeSpan = 10;
+		Check(Build(limited, replay, error, nullptr, &input) && Validate(replay).settlementRoadNetworks == 2 &&
+			std::any_of(replay.warnings.begin(), replay.warnings.end(), [](const auto& w) { return w.find("bridge span") != std::string::npos; }),
+			"Warn when a bridge is too short");
+		for (int y = 0; y < 160; ++y) for (int x = 75; x <= 85; ++x)
+			Check(IsWater(replay.FindLayer(0)->cells[y * 160 + x].terrain), "A short limit must not create a partial bridge");
+		limited.maxBridgeSpan = 11;
+		Check(Build(limited, replay, error, nullptr, &input), "The exact channel width should allow a crossing");
+		const auto linked = Validate(replay);
+		Check(linked.valid && linked.settlementRoadNetworks == 1 && linked.largestRoadNetworkTowns == 4,
+			"A reserved footbridge and its approaches must connect all four plazas");
+		Check(plan.buildings.size() == replay.buildings.size() && plan.links.size() == replay.links.size(),
+			"Crossings must preserve the lots and stair chains");
+		int deck = 0;
+		const auto& surface = replay.FindLayer(0)->cells;
+		for (int y = 0; y < 160; ++y) for (int x = 75; x <= 85; ++x) {
+			const auto& tile = surface[y * 160 + x];
+			if (tile.terrain == Terrain::Bridge) {
+				Check(y > 0 && y < 159 && (tile.flags & Reserved), "Bridge deck is protected and inside the map");
+				++deck;
+			} else Check(IsWater(tile.terrain), "Only bridge tiles may replace water");
+		}
+		Check(deck == 11, "Build just one straight crossing per separated island pair");
+		const auto expected = Fingerprint(replay);
+		Check(Build(limited, replay, error, nullptr, &input) && Fingerprint(replay) == expected, "Bridge replay is deterministic");
+		limited.maxBridgeSpan = 65;
+		Check(!ValidateSettings(limited, error), "Reject excessive spans");
+		limited.maxBridgeSpan = -1;
+		Check(!ValidateSettings(limited, error), "Reject negative spans");
 	}
+}
+
+static void TestCrossingBridges() {
+	Settings s;
+	s.width = s.height = 128;
+	s.settlementCount = 4;
+	s.settlementAnchors = {{64, 24}, {104, 64}, {64, 104}, {24, 64}};
+	s.maxBridgeSpan = 59;
+	s.riverCount = s.buildingsPerSettlement = 0;
+	GeographyInput input;
+	input.elevation.assign(128 * 128, 1000);
+	for (auto p : s.settlementAnchors) {
+		for (int dy = -10; dy <= 10; ++dy) for (int dx = -10; dx <= 10; ++dx)
+			input.elevation[(p.y + dy) * 128 + p.x + dx] = 6000;
+	}
+	Plan plan;
+	std::string error;
+	Check(Build(s, plan, error, nullptr, &input) && Validate(plan).settlementRoadNetworks == 1,
+		"Crossing decks form a single network");
+	Check(std::none_of(plan.warnings.begin(), plan.warnings.end(), [](const auto& w) { return w.find("bridge span") != std::string::npos; }),
+		"No isolation warning for intersecting bridges");
+	Check(!Build(s, plan, error, nullptr, &input, [](const char* stage, int) {
+		return std::string(stage) != "Connecting island shores";
+	}) && plan.layers.empty(), "Cancelling bridge planning discards the incomplete plan");
 }
 
 static void TestRegionalSites() {
@@ -838,8 +952,10 @@ static void TestStaggeredLots() {
 
 int main() {
 	try {
+		TestRejectedBlockAccess();
 		TestSeparatedRoadNetworks();
 		TestIslandRoadMatrix();
+		TestCrossingBridges();
 		TestRegionalSites();
 		TestStaggeredLots();
 		TestComposedPlaces();

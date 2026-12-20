@@ -78,6 +78,10 @@
       "terrain": "building"
     },
     {
+      "brush": "sandstone",
+      "terrain": "building"
+    },
+    {
       "brush": "dark wooden floor",
       "terrain": "building"
     }

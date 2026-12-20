@@ -62,10 +62,18 @@ def main():
         assert (root / "first/recipe.json").read_bytes() == before
         invalid = root / "invalid.json"
         original = json.loads(profile.read_text())
+        assert first["version"] == 4
+        for span in (0, 36):
+            custom = root / f"bridge-{span}.json"
+            world = dict(original.get("world", {}), maxBridgeSpan=span)
+            custom.write_text(json.dumps(dict(original, world=world)))
+            result = compile(f"bridge-{span}", file=custom)
+            assert result["version"] == (5 if span else 4)
+            assert result["world"]["maxBridgeSpan"] == span
         for change in ({"version": True}, {"settlements": [[.1,.1],[.11,.1]]},
                        {"zones": [{"shape": "typo", "elevation": 6000}]},
                        {"world": {"buildings": 1000}}, {"doodadDensity": -1},
-                       {"world": {"mountainLevels": 5}}, {"world": {"streetVariation": 61}},
+                       {"world": {"maxBridgeSpan": 65}}, {"world": {"mountainLevels": 5}}, {"world": {"streetVariation": 61}},
                        {"world": {"physicalStairs": 1}}, {"world": {"stairItems": [0]}},
                        {"world": {"stairItems": [0, 0, True, 0, 0]}}):
             invalid.write_text(json.dumps(dict(original, **change)))

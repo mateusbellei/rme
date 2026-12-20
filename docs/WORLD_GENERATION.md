@@ -6,15 +6,42 @@ Tracking: https://github.com/mateusbellei/rme/issues/5
 
 1. Load a matching client and open an empty map of at least 512×512 at surface
    z=7. For the bundled furniture example, use the 10.98 materials/client.
-2. Choose **File → Generate Map… → Load recipe…** and open
-   `data/procedural/recipes/example_furnished_city_1098.json`. For terrain-first
-   exploration with your own legend, try `example_ridged_continent.json`.
-3. Choose **Preview world…**. Inspect the floor/terrain/climate/role views, compare
-   seeds, and adjust **World settings…** from the main dialog as needed. Use
-   **Fit**, **100%**, **200%** or **400%** and the scroll bars to inspect details.
-   Point at a tile to see its map coordinates, terrain and normalized climate.
-4. Choose **Apply displayed world**. One undo restores the previous map; save the
-   result as OTBM normally. Existing tiles are protected by default.
+2. Open **File → Generate Map…** and choose a world recipe from the list.
+   **Load recipe…** opens an external JSON. Hover over the recipe for its full
+   path. The summary shows which terrain PNGs, town centers or seeds constrain
+   the result. A world recipe already supplies the legend and needs no prompt.
+3. Check the target before previewing. A selection supplies a bounding rectangle
+   for a new world. **Analyze / improve existing map…** respects holes in the
+   selection. Uncheck the selection to return to the configured region.
+4. Use **World settings… → Seeds → Use master seed for both** to vary caves and
+   objects along with the world. Terrain PNGs and fixed town centers remain
+   independent controls. Change them under **PNG and materials** and **Towns and roads**.
+5. Choose **Preview world…**. Select a town for 400% zoom, change floors and
+   inspect terrain, climate, building roles or walking distance. Editing the
+   seed suspends Apply, painting and export until **Preview seed** succeeds or
+   the displayed seed is restored. The preview shows the plan, before client
+   brushes and furniture are rendered. Hover over a building to read its town,
+   blueprint, role, floor and planned furniture count. Applying opens the town
+   on the surface even when you inspect an upper floor.
+6. **Apply displayed world** returns to the map at the chosen town or the region
+   center. Existing tiles are protected by default. With protection off, review
+   the confirmation before replacing ground or objects. One undo restores the
+   previous map. Save the result as OTBM normally.
+
+For an existing complete world, **Paint nature replacement** limits changes
+to eligible cells on one floor. Dimmed tiles stay intact. Painting keeps the
+current protection setting. Check **Allow local replacement** to enable Apply
+for a protected mask, then confirm the target. Both **Save mask +
+recipe…** and **Export plan / editable PNGs…** save the painted PNG and a
+relative recipe tied to that region and floor. Keep the original geography
+inputs in place. Exporting a local edit reuses them to keep roads and buildings
+aligned. A full-world export creates fresh terrain PNGs and a blank nature
+template. Both exports fix the region and clear `useSelection`. A saved
+mask disables selection and requires a floor that exists in the plan.
+Choose new filenames for exports. The editor checks both commands against
+source paths. If publication of the JSON fails, it attempts to restore the
+previous companion PNGs. Recovery covers reported write errors. Abrupt
+termination and separate diagnostic images are outside this guarantee.
 
 For a complete batch bundle, use the command-line section below. The large
 1024×1024 example requires an explicit larger tile budget and is intended for
@@ -112,9 +139,8 @@ and wall brush randomness uses per-cell scoped seeds that restore the global
 editor RNG. No partially prepared result is committed on validation failure.
 
 Editor application defaults to 1,048,576 non-void tiles; larger semantic plans remain
-available through the standalone planner. Recipe version 4 saves world options,
-target origins and the complete uint32 seed; existing version-3 recipes remain
-loadable. `example_continent.json` and `example_world_layers.json` are generic
+available through the standalone planner. Versions 4 and 5 save world options,
+target origins and the complete uint32 seed. Older recipes remain loadable. `example_continent.json` and `example_world_layers.json` are generic
 starting points. Enable **Doodads** to decorate terrain using brushes from the
 active client and keyword groups in `biome_doodads.json`.
 
@@ -342,6 +368,16 @@ functions automatically. Interiors can be authored in the construction catalog.
 
 
 ## Authored interiors
+
+Open `example_village_rooms_1098.json` with the 10.98 materials to inspect
+14 buildings, each with three furnished floors. The catalog
+`profiles/1098/village_rooms.json` groups chairs with tables, keeps beds
+in lodging, and assigns a throne to the civic hall, lit cauldrons to markets
+and targets to training pavilions. Doors, landings and rotation-specific
+brush footprints have clearance. Compare the terrain overlay with construction
+roles. Cyan marks planned furniture anchors. One composite may place multiple
+items in the saved OTBM. The CLI regression reads the actual items on all
+42 occupied floors and checks the expected furniture by building type.
 
 A template may include `objects`, each anchored at an interior `.` cell:
 
@@ -905,9 +941,24 @@ for interpretation profiles, short path repairs, proposal previews and protectio
 The planner grows a minimum-distance tree within each routable region. If a
 search exhausts a region, it uses the visited cells to finish connecting that
 region before starting another. Rivers can be bridged. Oceans and lakes remain
-barriers, and a ridge can be crossed only when mountain passes are enabled.
+barriers by default. Ridge crossings require mountain passes.
 Previously a failed route could incorrectly mark a plaza as joined. Seeds
 affected by that bug may generate different roads and building lots.
+
+For isolated settlements, open **World settings → Towns and roads** and set
+**Island bridge span** (`world.maxBridgeSpan`). Zero preserves the original
+layout. Values from 1 through 64 limit the number of water tiles in each new
+one-tile-wide footbridge. River crossings on existing roads are independent.
+The planner first places buildings and stairs. It then looks for short, straight
+crossings between areas with plazas or surface landings. It can leave regions
+separate when no crossing fits. Inspect both the warning and the road counts.
+The editable land PNG preserves ocean beneath these decks.
+
+Saving with a positive span writes recipe version 5. Older editors reject the
+file instead of silently dropping the bridges. Without these crossings the
+writer still uses version 4. The current reader also accepts early version 4
+recipes with a positive span and upgrades them on save. The planner's
+`algorithmVersion` remains 1.
 
 The editor preview and the diagnostic plan JSON (under `counts`) report
 

@@ -4,6 +4,10 @@
 #include "world_existing_editor.h"
 #include "world_decoration.h"
 #include "procedural_recipe.h"
+#include "procedural_dialog.h"
+#include <wx/filename.h>
+#include <wx/modalhook.h>
+#include <wx/notebook.h>
 #include "procedural_common.h"
 #include "world_batch.h"
 #include "json.h"
@@ -642,6 +646,171 @@ static int RunPngScenario(const wxString& outputDirectory) {
 	}
 }
 
+namespace {
+	// Drive the actual wx dialogs using their own events. No external client,
+	// keyboard injection, OS focus, or fixed screen coordinates are required.
+	class WorldDialogTest final : public wxModalDialogHook {
+	public:
+		void Run(Editor& editor, const wxString& recipe) {
+			Register();
+			ProceduralDialog dialog(nullptr, editor);
+			GenerationSpec custom;
+			wxString error;
+			Check(ProceduralRecipe::Load(recipe, custom, error), "Read the world dialog fixture");
+			custom.imageMask.legendPath = wxFileName(recipe).GetPath() + "/custom_default_legend.json";
+			custom.world.natureMaskPath = wxFileName(recipe).GetPath() + "/test-mask.png";
+			custom.useSelection = false;
+			const wxString customPath = wxFileName(recipe).GetPath() + "/custom-inputs.json";
+			Check(ProceduralRecipe::Save(customPath, custom, error) && dialog.LoadRecipe(customPath), "Open a custom mask recipe");
+			auto* selection = Control<wxCheckBox>(&dialog, "Use current map selection");
+			Check(!selection->IsEnabled() && !selection->GetValue(), "A saved mask must not follow the selection");
+			Check(wxFileName(Control<wxTextCtrl>(&dialog, "Legend path")->GetValue()).SameAs(wxFileName(custom.imageMask.legendPath)),
+				"Preserve external legends even when their names end with default_legend.json");
+			Check(dialog.LoadRecipe(recipe), "Load external recipe through the UI");
+			Check(selection->IsEnabled(), "An ordinary recipe can use a selection again");
+			const auto before = MapHash(editor.map);
+			const int result = dialog.ShowModal();
+			Check(failure.empty(), failure);
+			Check(result == wxID_OK && applied && editor.actionQueue->canUndo() && MapHash(editor.map) != before,
+				"Apply should return directly to the editor with the displayed world");
+			editor.actionQueue->undo();
+			Check(MapHash(editor.map) == before && !editor.actionQueue->canUndo(), "Undo UI generation in one step");
+			testProtection = true;
+			ProceduralDialog protectedDialog(nullptr, editor);
+			Check(protectedDialog.LoadRecipe(recipe), "Reload protected recipe");
+			const int cancelled = protectedDialog.ShowModal();
+			Check(failure.empty(), failure);
+			Check(cancelled == wxID_CANCEL && refused && MapHash(editor.map) == before && !editor.actionQueue->canUndo(),
+				"Declining replacement must leave the source and history intact");
+		}
+
+	private:
+		std::string failure;
+		bool applied = false, testProtection = false, refused = false;
+
+		template<typename T>
+		T* Control(wxDialog* dialog, const wxString& name) {
+			auto* result = dynamic_cast<T*>(wxWindow::FindWindowByName(name, dialog));
+			Check(result != nullptr, "Missing control " + nstr(name));
+			return result;
+		}
+
+		void Dispatch(wxWindow* window, wxEventType type = wxEVT_BUTTON) {
+			Check(window != nullptr, "Missing event target");
+			wxCommandEvent command(type, window->GetId());
+			command.SetEventObject(window);
+			window->GetEventHandler()->ProcessEvent(command);
+		}
+
+		void Exercise(wxDialog* dialog) {
+			if (dynamic_cast<ProceduralDialog*>(dialog)) {
+				if (testProtection) {
+					Dispatch(Control<wxButton>(dialog, "Preview world..."));
+					dialog->EndModal(wxID_CANCEL);
+					return;
+				}
+				dialog->SetSize(dialog->GetMinSize());
+				dialog->Layout();
+				auto* preview = Control<wxButton>(dialog, "Preview world...");
+				Check(preview->GetParent() == dialog && dialog->GetClientRect().Contains(preview->GetRect()),
+					"Preview must remain visible at minimum size");
+				auto* width = Control<wxSpinCtrl>(dialog, "Region width");
+				const int saved = width->GetValue();
+				width->SetValue(16);
+				Dispatch(width, wxEVT_TEXT);
+				Check(!preview->IsEnabled(), "Invalid dimensions must disable preview");
+				width->SetValue(saved);
+				Dispatch(width, wxEVT_TEXT);
+				Check(preview->IsEnabled(), "Valid dimensions must re-enable preview");
+				Dispatch(Control<wxButton>(dialog, "World settings..."));
+				if (failure.empty()) Dispatch(preview);
+			} else if (dialog->GetTitle() == "World settings") {
+				auto* catalog = Control<wxTextCtrl>(dialog, "Construction catalog");
+				Check(wxWindow::FindWindowByLabel("furnished-catalog.json", dialog) != nullptr, "Show catalog basename even when the path is too wide");
+				const auto original = catalog->GetValue();
+				catalog->SetValue("other/path/replacement.json");
+				Check(wxWindow::FindWindowByLabel("replacement.json", dialog) != nullptr, "Update the filename on edit");
+				catalog->SetValue(original);
+				Check(Control<wxSpinCtrl>(dialog, "Island bridge span")->GetValue() == 0, "Legacy recipes keep island bridges disabled");
+				auto* cave = Control<wxTextCtrl>(dialog, "Cave seed");
+				auto* object = Control<wxTextCtrl>(dialog, "Object seed");
+				object->SetValue("4294967295");
+				cave->SetValue("4294967296");
+				Dispatch(dialog->FindWindow(wxID_OK));
+				auto* pages = dynamic_cast<wxNotebook*>(cave->GetGrandParent());
+				Check(dialog->IsModal() && object->GetValue() == "4294967295" && pages && pages->GetCurrentPage() == cave->GetParent(),
+					"Invalid seeds must keep other edits and reveal the offending field");
+				Dispatch(Control<wxButton>(dialog, "Use master seed for both"));
+				Check(cave->IsEmpty() && object->IsEmpty(), "Both seeds should follow the master seed");
+				Dispatch(dialog->FindWindow(wxID_OK));
+			} else {
+				auto* seed = Control<wxSpinCtrlDouble>(dialog, "Preview seed input");
+				auto* apply = Control<wxButton>(dialog, "Apply displayed world");
+				if (testProtection) {
+					auto* mode = Control<wxChoice>(dialog, "Nature brush");
+					auto* canvas = Control<wxScrolledWindow>(dialog, "World plan canvas");
+					auto* allow = Control<wxCheckBox>(dialog, "Allow local replacement");
+					mode->SetSelection(1);
+					Dispatch(mode, wxEVT_CHOICE);
+					wxMouseEvent stroke(wxEVT_LEFT_DOWN);
+					stroke.SetPosition(wxPoint(canvas->GetClientSize().x / 2, canvas->GetClientSize().y / 2));
+					canvas->GetEventHandler()->ProcessEvent(stroke);
+					wxMouseEvent end(wxEVT_LEFT_UP);
+					canvas->GetEventHandler()->ProcessEvent(end);
+					Check(allow->IsShown() && !allow->GetValue() && !apply->IsEnabled() && !seed->IsEnabled(),
+						"Painting must preserve protection and lock the geographic seed");
+					allow->SetValue(true);
+					Dispatch(allow, wxEVT_CHECKBOX);
+					Check(apply->IsEnabled(), "Explicit permission enables a nonempty local mask");
+					Dispatch(apply);
+					Check(refused && dialog->IsModal(), "No must keep the preview open");
+					dialog->EndModal(wxID_CANCEL);
+					return;
+				}
+				auto* exportPlan = Control<wxButton>(dialog, "Export plan / editable PNGs...");
+				auto* rebuild = Control<wxButton>(dialog, "Preview seed");
+				Check(apply->IsEnabled() && exportPlan->IsEnabled(), "Fresh preview is actionable");
+				seed->SetValue(seed->GetValue() + 1);
+				Dispatch(seed, wxEVT_TEXT);
+				Check(rebuild->IsEnabled() && !apply->IsEnabled() && !exportPlan->IsEnabled(),
+					"Pending seed must invalidate both Apply and Export");
+				Dispatch(rebuild);
+				Check(!rebuild->IsEnabled() && apply->IsEnabled() && exportPlan->IsEnabled(),
+					"Previewing the new seed restores both actions");
+				auto* town = Control<wxChoice>(dialog, "Jump to town");
+				Check(town->GetCount() > 1, "Town picker must contain a settlement");
+				town->SetSelection(1);
+				Dispatch(town, wxEVT_CHOICE);
+				Check(Control<wxChoice>(dialog, "Preview zoom")->GetStringSelection() == "400%", "Inspect a town at full zoom");
+				Dispatch(apply);
+				applied = dialog->GetReturnCode() == wxID_OK;
+			}
+		}
+
+		int Enter(wxDialog* dialog) override {
+			if (dynamic_cast<wxMessageDialog*>(dialog)) {
+				if (testProtection && dialog->GetTitle() == "Confirm replacement") {
+					refused = true;
+					return wxID_NO;
+				}
+				failure = "Unexpected message during UI regression: " + nstr(dialog->GetTitle());
+				return wxID_CANCEL;
+			}
+			if (!dynamic_cast<ProceduralDialog*>(dialog) && dialog->GetTitle() != "World settings" &&
+				dialog->GetTitle() != "World preview") return wxID_NONE;
+			dialog->CallAfter([this, dialog]() {
+				try { Exercise(dialog); }
+				catch (const std::exception& ex) { failure = ex.what(); }
+				if (dialog->IsModal() && (!failure.empty() || dialog->GetReturnCode() != (testProtection ? wxID_CANCEL : wxID_OK))) {
+					if (failure.empty()) failure = "Dialog did not finish: " + nstr(dialog->GetTitle());
+					dialog->EndModal(wxID_CANCEL);
+				}
+			});
+			return wxID_NONE;
+		}
+	};
+}
+
 static int RunWorldScenario(const wxString& outputDirectory, bool blocks) {
 	try {
 		const std::filesystem::path directory = nstr(outputDirectory);
@@ -814,6 +983,41 @@ static int RunWorldScenario(const wxString& outputDirectory, bool blocks) {
 			for(int y=12;y<plan.settings.height/2;++y)for(int x=12;x<plan.settings.width/2;++x)local.world.natureMask[size_t(y)*plan.settings.width+x]=1;
             Check(WorldGen::PaintNatureMask(local.world.natureMask,plan.settings.width,plan.settings.height,{12,12},{plan.settings.width/2,plan.settings.height/2},6,true),"Paint a continuous local selection using the preview brush engine");
             Check(WorldGen::PaintNatureMask(local.world.natureMask,plan.settings.width,plan.settings.height,{24,24},{40,24},3,false),"Erase a preservation stroke before applying the local selection");
+			// Reopen the preview export exactly as an editor user would. The original
+			// recipe and PNG are also inputs to the subsequent batch scenario.
+			auto originalInputs = [&]() {
+				std::vector<std::string> bytes;
+				for (const auto* name : { "recipe.json", "heightmap.png", "furnished-catalog.json", "world-legend.json" }) {
+					std::ifstream input(directory / name, std::ios::binary);
+					Check(input.is_open(), "Original world inputs must remain available to subsequent scenarios");
+					bytes.emplace_back(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+				}
+				return bytes;
+			};
+			const auto beforeExport = originalInputs();
+			const auto localPrefix = outputDirectory + "/local-preview";
+			const auto localRecipe = localPrefix + "_editable-recipe.json";
+			const auto expectedChanges = WorldEditor::ApplicationTileCount(local, plan);
+			const bool exported = ProceduralRecipe::ExportEditableWorld(localRecipe, localPrefix, local, plan, error);
+			Check(exported, "Export a painted local recipe: " + nstr(error));
+			Check(originalInputs() == beforeExport, "Local export must preserve all original recipe, geography and client inputs");
+			GenerationSpec reloaded, replay;
+			WorldGen::Plan replayPlan;
+			Check(ProceduralRecipe::Load(localRecipe, reloaded, error), "Reload a painted preview");
+			auto invalid = reloaded;
+			invalid.world.natureFloor = 8;
+			Check(!WorldEditor::BuildPlan(editor, invalid, replay, replayPlan, error) && error.Contains("natureFloor"),
+				"Do not open a preview on an unavailable mask floor");
+			invalid = reloaded;
+			invalid.useSelection = true;
+			Check(!WorldEditor::BuildPlan(editor, invalid, replay, replayPlan, error) && error.Contains("useSelection"),
+				"A selection cannot move an existing mask");
+			const bool rebuilt = WorldEditor::BuildPlan(editor, reloaded, replay, replayPlan, error);
+			Check(rebuilt, "Reopen and rebuild the painted preview: " + nstr(error));
+			Check(WorldGen::Fingerprint(replayPlan) == WorldGen::Fingerprint(plan) &&
+				replay.world.natureMask == local.world.natureMask && replay.world.natureFloor == local.world.natureFloor &&
+				replay.world.objectSeed == local.world.objectSeed && WorldEditor::ApplicationTileCount(replay, replayPlan) == expectedChanges,
+				"Reloading the local preview must preserve geography, mask, floor, object seed and change count");
 			std::vector<std::pair<Position,Tile*>> untouched;
 			for(const auto& layer:plan.layers)for(int y=0;y<plan.settings.height;++y)for(int x=0;x<plan.settings.width;++x) {
 				const auto i=size_t(y)*plan.settings.width+x;const auto& cell=layer.cells[i];
@@ -828,10 +1032,27 @@ static int RunWorldScenario(const wxString& outputDirectory, bool blocks) {
             const auto accessPreview=WorldEditor::Render(plan,0,WorldEditor::PreviewLayer::PathDistance,&local);
             Check(accessPreview.IsOk() && accessPreview.GetWidth()==plan.settings.width,"Path-access diagnostic renders the complete selected floor");
 			Check(scopedPreview.IsOk() && scopedPreview.GetBlue(0,0)==basePreview.GetBlue(0,0)/4,"Local preview dims preserved cells");
+			const auto scopedRoles = WorldEditor::Render(plan, 0, WorldEditor::PreviewLayer::ConstructionRoles, &local);
+			const auto door = firstBuilding.entrance;
+			Check(scopedRoles.GetRed(door.x, door.y) == 63 && scopedRoles.GetBlue(door.x, door.y) == 63,
+				"The construction overlay must keep a protected entrance dimmed");
+			bool checkedFurniture = false;
+			for (const auto& building : plan.buildings) {
+				const auto fixture = WorldGen::RotateBlueprint(plan.catalog[building.blueprint], building.rotation);
+				for (const auto& object : fixture.objects) {
+					if (object.floor != 0) continue;
+					const int x = building.origin.x + object.x, y = building.origin.y + object.y;
+					Check(scopedPreview.GetGreen(x, y) == 63 && scopedPreview.GetBlue(x, y) == 63,
+						"The furniture overlay must stay dimmed in local nature mode");
+					checkedFurniture = true;
+				}
+			}
+			Check(checkedFurniture, "The local preview must include furniture");
 			const auto surfaceStart=std::chrono::steady_clock::now();
-			const bool localApplied=WorldEditor::ApplyPlan(editor,local,plan,error,&localStats);
+			const bool localApplied=WorldEditor::ApplyPlan(editor,replay,replayPlan,error,&localStats);
 			if(std::getenv("RME_WORLD_PERF"))std::cout << "METRIC surface " << blocks << ' ' << std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-surfaceStart).count() << ' ' << MapHash(editor.map) << '\n';
 			Check(localApplied,"Local nature generation validates the combined map: "+nstr(error));
+			Check(localStats.changedTiles == expectedChanges, "Applying the reloaded recipe must change exactly the previewed number of tiles");
 			Check(localStats.preparedTiles==localStats.changedTiles && localStats.contextCopies>localStats.preparedTiles,"Only selected tiles are rebuilt; unchanged context is copied once");
 			Check(localStats.changedTiles>0 && localStats.changedTiles<stats.changedTiles && localStats.furniture==0,"Local edit applies only selected natural tiles");
 			for(const auto& [pos,tile]:untouched)Check(editor.map.getTile(pos)==tile,"Every unselected tile, road, building and other floor retains its original tile object");
@@ -968,6 +1189,12 @@ static int RunWorldScenario(const wxString& outputDirectory, bool blocks) {
 		Check(codec.Read(reopened.map, input), "Actual OTBM reader must reload the world");
 		Check(MapHash(reopened.map) == applied, "OTBM round-trip must preserve terrain, walls and teleport destinations");
 		CheckTravel(reopened, resolved, plan);
+		if (!blocks) {
+			Editor interactive(copyBuffer, version);
+			interactive.map.setWidth(512);
+			interactive.map.setHeight(512);
+			WorldDialogTest().Run(interactive, recipePath);
+		}
 		std::ofstream result(directory / "result.txt");
 		result << "PASS: real editor application, material preflight, collision protection, deterministic walls and biome decorations, RNG isolation, single undo/redo and OTBM round-trip\n";
 		std::cout << "PASS: real editor application, material preflight, collision protection, deterministic walls and biome decorations, RNG isolation, single undo/redo and OTBM round-trip\n";
@@ -1160,6 +1387,20 @@ static int RunExistingScenario(const wxString& outputDirectory) {
     try {
         const auto directory=std::filesystem::u8path(nstr(outputDirectory));std::filesystem::create_directories(directory);PrepareRegistry();
         FixtureItem(107,ITEM_GROUP_GROUND);FixtureItem(109,ITEM_GROUP_GROUND);g_items[109].floorChangeDown=true;FixtureItem(400,ITEM_GROUP_CONTAINER,false,ITEM_TYPE_CONTAINER);g_items[400].volume=20;
+        // Distinct inner edges expose a border drawn against a not-yet-repaired neighbor.
+        for(int id=320;id<324;++id)FixtureItem(id,ITEM_GROUP_NONE);
+        pugi::xml_document pathXml;
+        Check(bool(pathXml.load(R"(<materials>
+            <border id="1"><borderitem edge="n" item="320"/><borderitem edge="s" item="321"/>
+                <borderitem edge="e" item="322"/><borderitem edge="w" item="323"/></border>
+            <brush name="fixture grass" type="ground"><item id="100" chance="1"/></brush>
+            <brush name="fixture floor"><border id="1" align="inner" to="fixture grass"/></brush>
+        </materials>)")), "Existing path materials XML");
+        wxArrayString warnings;
+        const auto materials=pathXml.child("materials");
+        Check(g_brushes.unserializeBorder(materials.child("border"),warnings),"Load existing path edges");
+        for(auto brush=materials.child("brush");brush;brush=brush.next_sibling("brush"))
+            Check(g_brushes.unserializeBrush(brush,warnings) && warnings.empty(),"Bind existing path materials");
         const std::string profile=R"({"version":1,"roadBrush":"fixture floor","objectProfile":"objects.json","grounds":[{"id":100,"terrain":"grass"},{"id":101,"terrain":"ocean"},{"brush":"fixture floor","terrain":"road"}]})";
         {std::ofstream f(directory/"profile.json");f<<profile;}
         {std::ofstream f(directory/"objects.json");f<<R"({"version":1,"biomes":{"forest":{"density":180,"brushes":[{"name":"tree bush cactus snow crystal palm"}]}},"scenes":[{"id":"rest","habitats":["forest"],"spacing":24,"radius":3,"chance":100,"objects":[{"x":0,"y":0,"brushes":["tree bush cactus snow crystal palm"]}]}]})";}
@@ -1185,6 +1426,10 @@ static int RunExistingScenario(const wxString& outputDirectory) {
         Check(preview.analysis().travelAnchors==2,"Recognize ground stairs and object teleports as protected travel anchors");
         Check(preview.unknownGrounds().at(107)==9,"Unknown ground IDs are reported for explicit remapping");
         const auto& scope=preview.region();Check(!preview.analysis().eligible[size_t(36-scope.originY)*scope.width+65-scope.originX],"An outside-selection large sprite protects its visible footprint inside the selection");
+        Check(!preview.checkExportPath(options.profilePath, {}, error) &&
+            !preview.checkExportPath(outputDirectory + "/objects.json", {}, error) &&
+            !preview.checkExportPath(outputDirectory + "/active.json", outputDirectory + "/active.json", error),
+            "Analysis reports and images must preserve the resolved profiles and active recipe");
         Check(WorldEditor::RenderExisting(preview,1).IsOk() && WorldEditor::ExportExisting(preview,outputDirectory+"/analysis.json",error),"Analysis and exact change preview can be exported");
         for(const char* stage:{"Reading existing terrain and protected objects","Finding short gaps between existing paths","Staging existing-map improvements","Decorating biomes","Existing-map preview ready"}) {
             WorldEditor::ExistingPreview cancelled;bool visited=false;
@@ -1218,6 +1463,34 @@ static int RunExistingScenario(const wxString& outputDirectory) {
         editor.actionQueue->undo();Check(MapHash(editor.map)==before && !editor.actionQueue->canUndo(),"All improvements undo together");editor.actionQueue->redo();Check(MapHash(editor.map)==improved,"All improvements redo exactly");editor.actionQueue->undo();
         WorldEditor::ExistingPreview replay;Check(WorldEditor::PrepareExisting(editor,options,replay,error) && WorldEditor::ApplyExisting(editor,replay,error) && MapHash(editor.map)==improved,"Same source/scope/seed reproduces the exact additive intervention");editor.actionQueue->undo();
         auto alternate=options;alternate.spec.seed^=1;WorldEditor::ExistingPreview varied;Check(WorldEditor::PrepareExisting(editor,alternate,varied,error) && WorldEditor::ApplyExisting(editor,varied,error) && MapHash(editor.map)!=improved,"An independent improvement seed changes objects without rebuilding authored terrain");editor.actionQueue->undo();
+        {
+            auto paths=options;
+            paths.addNature=false;
+            paths.spec.pipeline.borderizeAfter=true;
+            auto* west=editor.map.getTile(35,48,7);
+            auto* east=editor.map.getTile(40,48,7);
+            WorldEditor::ExistingPreview repair;
+            g_items[320].unpassable=true;
+            Check(!WorldEditor::PrepareExisting(editor,paths,repair,error) && !repair.ready() &&
+                  MapHash(editor.map)==before && !editor.actionQueue->canUndo(),"Reject blocking path borders without publishing a partial repair");
+            g_items[320].unpassable=false;
+            Check(WorldEditor::PrepareExisting(editor,paths,repair,error) && repair.changedTiles()==4 && MapHash(editor.map)==before,"Stage only the four missing path tiles");
+            Check(WorldEditor::ApplyExisting(editor,repair,error),"Apply bordered path repair");
+            for(int x=36;x<40;++x) {
+                const auto* tile=editor.map.getTile(x,48,7);
+                Check(tile->ground->getID()==104 && tile->items.size()==2 &&
+                      ((tile->items[0]->getID()==320 && tile->items[1]->getID()==321) ||
+                       (tile->items[0]->getID()==321 && tile->items[1]->getID()==320)),
+                      "A continuous east-west path has only north and south edges");
+            }
+            Check(editor.map.getTile(35,48,7)==west && editor.map.getTile(40,48,7)==east,"Path borders leave authored endpoints untouched");
+            const auto repaired=MapHash(editor.map);
+            editor.actionQueue->undo();
+            Check(MapHash(editor.map)==before && !editor.actionQueue->canUndo(),"Undo the entire bordered connection at once");
+            editor.actionQueue->redo();
+            Check(MapHash(editor.map)==repaired,"Redo restores the same path edges");
+            editor.actionQueue->undo();
+        }
         // Capture an irregular selection: holes and a disconnected island stay protected.
         for(int y=8;y<72;++y)for(int x=8;x<72;++x)if(!(x>=30 && x<=40 && y>=30 && y<=40))editor.selection.addInternal(editor.map.getTile(x,y,7));
         options.spec.useSelection=true;WorldEditor::ExistingPreview selected;Check(WorldEditor::PrepareExisting(editor,options,selected,error),"Analyze irregular selected tiles: "+nstr(error));

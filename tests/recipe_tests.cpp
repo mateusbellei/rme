@@ -5,6 +5,7 @@
 #include "world_export.h"
 #include "json.h"
 
+#include <wx/filename.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -54,6 +55,7 @@ static void TestRecipes() {
 	original.world.natureFloor = -2;
 	original.world.settings.caveFill = 40;
 	original.world.settings.roadWidth = 3;
+	original.world.settings.maxBridgeSpan = 38;
 	original.world.settings.settlementLayout = WorldGen::SettlementLayout::Blocks;
 	original.world.connectionItemId = 1387;
 	original.world.wallBrushName = "Stone walls";
@@ -75,6 +77,16 @@ static void TestRecipes() {
 		restored.world.settings.staggeredLots && restored.world.settings.settlementLayout == WorldGen::SettlementLayout::Organic,
 		"Staggered lots must survive recipe export and reload");
 	Check(ProceduralRecipe::Save(file, original, error), "World recipe must save");
+	{
+		std::ifstream input(path);
+		json::mValue root;
+		Check(json::read(input, root) && root.get_obj().at("version").get_int() == 5,
+			"Older readers must reject bridge recipes instead of replaying them without crossings");
+	}
+	auto invalidSize = original;
+	invalidSize.region.width = 16;
+	Check(!ProceduralRecipe::Save(file, invalidSize, error) && !error.empty(),
+		"Invalid dimensions must not overwrite a working recipe");
 	GenerationSpec loaded;
 	Check(ProceduralRecipe::Load(file, loaded, error), "World recipe must load");
 	Check(loaded.world.settings.caveChambers==12 && loaded.world.settings.wildernessCaveEntry && loaded.world.settings.mountainPasses && loaded.world.settings.terrainAwareLots && loaded.world.natureMaskPath=="edit.png" && loaded.world.natureFloor==-2,"Place composition and local nature paths round-trip");
@@ -86,7 +98,7 @@ static void TestRecipes() {
 	Check(loaded.world.settings.settlementCount == 4 && loaded.world.settings.buildingsPerSettlement == 5 && loaded.world.settings.buildingLevels == 3, "World settlement settings must round-trip");
 	Check(loaded.world.settings.diverseSettlements, "Settlement habitat preference must round-trip");
 	Check(loaded.world.settings.mountainLevels==3 && loaded.world.settings.streetVariation==37 && loaded.world.settings.physicalStairs && loaded.world.stairItems==original.world.stairItems,"Mountain layers, irregular streets and exact physical stair items must round-trip");
-	Check(loaded.world.settings.caveDepth == 2 && loaded.world.settings.caveFill == 40 && loaded.world.settings.roadWidth == 3, "Caves and road settings must round-trip");
+	Check(loaded.world.settings.caveDepth == 2 && loaded.world.settings.caveFill == 40 && loaded.world.settings.roadWidth == 3 && loaded.world.settings.maxBridgeSpan == 38, "Caves and road settings must round-trip");
 	Check(loaded.world.settings.settlementLayout == WorldGen::SettlementLayout::Blocks, "City street layout must round-trip");
 	Check(loaded.world.settings.caveEntrances == 5, "Surface cave entrance count must round-trip");
 	Check(loaded.world.settings.relief == WorldGen::ReliefStyle::Ridges && loaded.world.settings.biomeDetail == 67, "Relief and local biome variation must round-trip");
@@ -113,7 +125,7 @@ static void TestRecipes() {
 	Check(ProceduralRecipe::Save(unicodeFile, original, error) && ProceduralRecipe::Load(unicodeFile, loaded, error), "Recipe paths must support Unicode on Windows and Linux");
 	std::filesystem::remove(unicodePath);
 	for (const char* malformed : {
-			 R"({"version":99})", R"({"source":"world","world":{"caveEntrances":17}})", R"({"source":"world","world":{"relief":"unknown"}})", R"({"source":"world","world":{"biomeDetail":101}})", R"({"world":{"wallBrush":"stone\u0000other"}})", "{} trailing", "{} {}", R"({"pathBase":"unknown"})", R"({"legend":"bad\u0000path"})", R"({"world":{"heightmap":"bad\u0000path"}})", R"({"source":false})", R"({"preset":"typo"})", R"({"region":[]})", R"({"seed":1,"useSelection":0})", R"({"referenceWeight":101})", R"({"doodads":{"density":4294967296}})", R"({"doodads":{"enabled":1}})", R"({"pipeline":{"borderize":"yes"}})", R"({"seed":4294967296})", R"({"seed":1.5})",
+			 R"({"version":6})", R"({"source":"world","world":{"caveEntrances":17}})", R"({"source":"world","world":{"relief":"unknown"}})", R"({"source":"world","world":{"biomeDetail":101}})", R"({"world":{"wallBrush":"stone\u0000other"}})", "{} trailing", "{} {}", R"({"pathBase":"unknown"})", R"({"legend":"bad\u0000path"})", R"({"world":{"heightmap":"bad\u0000path"}})", R"({"source":false})", R"({"preset":"typo"})", R"({"region":[]})", R"({"seed":1,"useSelection":0})", R"({"referenceWeight":101})", R"({"doodads":{"density":4294967296}})", R"({"doodads":{"enabled":1}})", R"({"pipeline":{"borderize":"yes"}})", R"({"seed":4294967296})", R"({"seed":1.5})",
 			 R"({"source":"world","world":{"caveDepth":9}})",
 			 R"({"source":"world","world":{"seaLevel":4294967296}})",
 			 R"({"source":"world","world":{"shape":"typo"}})",
@@ -165,7 +177,8 @@ static void TestRelativeRecipes() {
 	{
 		std::ifstream file(recipe);
 		json::mValue root;
-		Check(json::read(file, root), "Saved relative recipe must be valid JSON");
+		Check(json::read(file, root) && root.get_obj().at("version").get_int() == 4,
+			"Recipes without bridges must stay compatible with version 4 readers");
 		Check(root.get_obj().at("pathBase").get_str() == "recipe" && root.get_obj().at("world").get_obj().at("heightmap").get_str() == "assets/height.png", "Relative saves must mark their base and avoid machine-specific absolute paths for neighboring assets");
 	}
 	std::filesystem::copy_file(recipe, moved / "recipe.json", std::filesystem::copy_options::overwrite_existing);
@@ -431,6 +444,161 @@ static void TestEditableInputs() {
 }
 
 
+static void TestIslandExport() {
+	WorldGen::Settings settings;
+	settings.width = settings.height = 128;
+	settings.riverCount = settings.buildingsPerSettlement = 0;
+	settings.settlementCount = 2;
+	settings.settlementAnchors = {{32, 64}, {96, 64}};
+	settings.maxBridgeSpan = 9;
+	WorldGen::GeographyInput source, input;
+	source.elevation.assign(128 * 128, 6000);
+	for (int y = 0; y < 128; ++y) for (int x = 60; x <= 68; ++x) source.elevation[y * 128 + x] = 1000;
+	WorldGen::Plan plan;
+	std::string problem;
+	Check(WorldGen::Build(settings, plan, problem, nullptr, &source) && WorldGen::Validate(plan).settlementRoadNetworks == 1,
+		"Plan a single crossing over the ocean strip");
+	const auto prefix = wxFileName(wxFileName::GetTempDir(), "rme-shores-" + std::to_string(wxGetProcessId())).GetFullPath();
+	wxString height, biomes, land, error;
+	wxImage mask;
+	Check(WorldGen::ExportGeographyInputs(plan, prefix, height, biomes, error, &land) &&
+		WorldGen::LoadWorldPNG(land, mask, error) && WorldGen::DecodeLandMask(mask, 128, 128, input, error), "Reopen editable island mask");
+	wxImage raster;
+	Check(WorldGen::LoadWorldPNG(height, raster, error) && WorldGen::DecodeHeightmap(raster, 128, 128, input, error) &&
+		WorldGen::LoadWorldPNG(biomes, raster, error) && WorldGen::DecodeBiomeHints(raster, 128, 128, input, error),
+		"Replay the exported elevation and biome hints together with the mask");
+	for (const auto& file : { height, biomes, land }) wxRemoveFile(file);
+	for (int y = 0; y < 128; ++y) Check(input.landMask[y * 128 + 64] == 0, "Water under a deck must remain ocean in the land PNG");
+	Check(WorldGen::Build(settings, plan, problem, nullptr, &input) && WorldGen::Validate(plan).settlementRoadNetworks == 1,
+		"The bridge is repeatable after export");
+	settings.maxBridgeSpan = 0;
+	Check(WorldGen::Build(settings, plan, problem, nullptr, &input) && WorldGen::Validate(plan).settlementRoadNetworks == 2,
+		"Disabling bridges after PNG export must restore the channel");
+}
+
+static void TestLocalNatureRecipe() {
+	const auto root = std::filesystem::temp_directory_path() / ("rme-local-mask-" + std::to_string(wxGetProcessId()));
+	const auto assets = root / "assets";
+	std::filesystem::create_directories(assets);
+	auto wxPath = [](const std::filesystem::path& path) {
+		const auto utf8 = path.u8string();
+		return wxString::FromUTF8(std::string(utf8.begin(), utf8.end()));
+	};
+	const auto prefix = wxPath(root / std::filesystem::path(u8"edi\u00e7\u00e3o"));
+	const auto output = prefix + "_editable-recipe.json";
+	const auto mask = prefix + "_nature.png";
+	GenerationSpec spec;
+	spec.source = GenerationSource::WorldPlan;
+	spec.useSelection = true;
+	spec.region.originX = 42;
+	spec.region.originY = 98;
+	auto& settings = spec.world.settings;
+	settings.width = spec.region.width = 64;
+	settings.height = spec.region.height = 48;
+	settings.seed = spec.seed = 0xFFFFFFFFu;
+	settings.settlementCount = settings.buildingsPerSettlement = settings.riverCount = 0;
+	settings.caveDepth = 1;
+	WorldGen::Plan plan;
+	std::string problem;
+	Check(WorldGen::Build(settings, plan, problem), "Local mask fixture must build with a cave layer");
+	wxString error;
+	GenerationSpec loaded;
+	Check(ProceduralRecipe::ExportEditableWorld(output, prefix, spec, plan, error) && ProceduralRecipe::Load(output, loaded, error),
+		"World export must still provide an editable recipe without a painted mask");
+	Check(!loaded.useSelection && loaded.world.natureMaskPath.empty() && loaded.world.protectExisting && loaded.world.heightmapPath == prefix + "_heightmap.png",
+		"A new world's blank mask template must remain unbound");
+	Check(!ProceduralRecipe::ExportEditableWorld(output, prefix, loaded, plan, error),
+		"A full export must not replace its own geography inputs");
+	Check(!ProceduralRecipe::ExportEditableWorld(mask, prefix, spec, plan, error),
+		"The recipe and its blank nature template need distinct destinations");
+	const auto directory = wxPath(assets);
+	for (const auto* name : { "world_legend.json", "buildings.json", "biome_doodads.json", "default_legend.json", "ice_legend.json", "sidecar.json" }) {
+		Check(!ProceduralRecipe::CheckEditorOutput(wxPath(assets / name), directory, spec, {}, {}, error) && !error.empty(),
+			"Editor defaults must be protected even with blank input paths");
+	}
+	Check(ProceduralRecipe::CheckEditorOutput(wxPath(root / "buildings.json"), directory, spec, {}, {}, error),
+		"An unrelated directory may use the same filename");
+	Check(ProceduralRecipe::CheckEditorOutput(output, directory, spec, {}, {}, error) &&
+		!ProceduralRecipe::CheckEditorOutput(output, directory, spec, output, mask, error) &&
+		!ProceduralRecipe::CheckEditorOutput(mask, directory, spec, output, mask, error),
+		"Save may update a recipe, but preview exports must preserve it and the original mask");
+	auto collisions = spec;
+	collisions.world.catalogPath = output;
+	Check(!ProceduralRecipe::Save(output, collisions, error), "Saving a recipe must not replace a source catalog");
+
+	spec.world.heightmapPath = wxPath(assets / "height.png");
+	spec.world.biomeHintsPath = wxPath(assets / "biomes.png");
+	spec.world.landMaskPath = wxPath(assets / "shape.png");
+	spec.world.natureFloor = 1;
+	spec.world.objectSeed = 701u;
+	spec.world.protectExisting = false;
+	spec.world.natureMask.assign(size_t(settings.width) * settings.height, 0);
+	spec.world.natureMask[17] = spec.world.natureMask.back() = 1;
+	Check(!ProceduralRecipe::Save(output, spec, error) && !error.empty() && ProceduralRecipe::Load(output, loaded, error) && loaded.world.protectExisting,
+		"Ordinary saving must reject a volatile mask before replacing the old recipe");
+	Check(ProceduralRecipe::ExportEditableWorld(output, prefix, spec, plan, error) && ProceduralRecipe::Load(output, loaded, error),
+		"A painted local scope must survive editable export and reload");
+	Check(loaded.world.natureMaskPath == mask && loaded.world.natureFloor == 1 && loaded.seed == spec.seed &&
+		loaded.world.objectSeed == spec.world.objectSeed && !loaded.world.protectExisting &&
+		!loaded.useSelection && loaded.region.originX == 42 && loaded.region.originY == 98 &&
+		loaded.region.width == 64 && loaded.region.height == 48 && loaded.region.z == spec.region.z,
+		"The local snapshot must freeze its original bounds, floor, protection and seeds");
+	Check(loaded.world.heightmapPath == spec.world.heightmapPath && loaded.world.biomeHintsPath == spec.world.biomeHintsPath &&
+		loaded.world.landMaskPath == spec.world.landMaskPath, "Local replay must not switch to rasterized plan outputs");
+	wxImage image;
+	std::vector<uint8_t> decoded;
+	auto checkMask = [&]() {
+		Check(WorldGen::LoadWorldPNG(mask, image, error) && WorldGen::DecodeNatureMask(image, settings.width, settings.height, decoded, error) &&
+			decoded == spec.world.natureMask, "Every painted and preserved pixel must survive export");
+	};
+	checkMask();
+	auto bad = spec;
+	bad.world.natureMask.pop_back();
+	Check(!ProceduralRecipe::SaveLocalNature(output, mask, bad, plan, error), "A wrong-sized local mask must not replace the PNG");
+	bad.world.natureMask.clear();
+	bad.world.natureMaskPath = mask;
+	Check(!ProceduralRecipe::ExportEditableWorld(output, prefix, bad, plan, error), "An unresolved mask must never fall back to whole-world export");
+	bad = spec;
+	bad.world.natureFloor = 5;
+	Check(!ProceduralRecipe::SaveLocalNature(output, mask, bad, plan, error), "A missing local floor must be rejected");
+	bad = spec;
+	bad.world.heightmapPath = mask;
+	Check(!ProceduralRecipe::SaveLocalNature(output, mask, bad, plan, error), "The local mask must not overwrite an original geography input");
+	bad = spec;
+	bad.world.natureMaskPath = mask;
+	bad.world.natureMask[100] = 1;
+	Check(!ProceduralRecipe::SaveLocalNature(output, mask, bad, plan, error), "Local export must not replace its original nature mask");
+	Check(!ProceduralRecipe::Save(output, bad, error), "A selection must not move a saved mask to different bounds");
+#ifdef _WIN32
+	// Deny deletion of the JSON, while allowing sibling temp files and PNGs.
+	// Publication has to restore an existing mask and remove a new orphan.
+	{
+		const auto fresh = prefix + "_new.png";
+		bad.world.natureMaskPath.clear();
+		auto locked = CreateFileW(output.wc_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		Check(locked != INVALID_HANDLE_VALUE, "Lock the old recipe for the PNG rollback test");
+		wxLogNull quiet;
+		const bool replaced = ProceduralRecipe::SaveLocalNature(output, mask, bad, plan, error);
+		const bool created = ProceduralRecipe::SaveLocalNature(output, fresh, bad, plan, error);
+		CloseHandle(locked);
+		Check(!replaced && !created && !wxFileExists(fresh), "A locked JSON must not publish a new companion PNG");
+		Check(ProceduralRecipe::Load(output, loaded, error) && loaded.world.natureMaskPath == mask, "A locked recipe must remain readable");
+	}
+#endif
+	checkMask();
+	spec.world.natureMaskPath = wxPath(assets / "old-mask.png");
+	spec.world.protectExisting = true;
+	spec.world.natureMask[100] = 1;
+	Check(ProceduralRecipe::SaveLocalNature(output, mask, spec, plan, error) && ProceduralRecipe::Load(output, loaded, error) &&
+		loaded.world.protectExisting && loaded.world.natureMaskPath == mask, "Save local recipe must snapshot a loaded mask and preserve protection");
+	checkMask();
+	for (const auto& file : { output, mask, prefix + "_heightmap.png", prefix + "_biomes.png", prefix + "_land.png" }) {
+		std::filesystem::remove(std::filesystem::u8path(nstr(file)));
+	}
+	std::filesystem::remove(assets);
+	std::filesystem::remove(root);
+}
+
 static void TestNatureMask() {
 	wxImage image(32,32);image.SetRGB(wxRect(0,0,32,32),0,0,0);image.InitAlpha();
 	image.SetRGB(4,5,255,255,255);image.SetRGB(6,7,255,255,255);image.SetAlpha(6,7,0);
@@ -446,6 +614,8 @@ static void TestNatureMask() {
 int main() {
 	try {
 		TestNatureMask();
+		TestLocalNatureRecipe();
+		TestIslandExport();
 		TestDiagnostics();
 		TestWorldInputs();
 		TestEditableInputs();
@@ -453,7 +623,7 @@ int main() {
 		TestRecipes();
 		TestScopedRandom();
 		TestCatalogJson();
-		std::cout << "PASS: v3/v4 recipes, uint32 seeds, target origins, malformed inputs and scoped brush RNG\n";
+		std::cout << "PASS: v3/v4/v5 recipes, uint32 seeds, target origins, malformed inputs and scoped brush RNG\n";
 		return 0;
 	} catch (const std::exception& e) {
 		std::cerr << "FAIL: " << e.what() << '\n';

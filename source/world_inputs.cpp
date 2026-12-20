@@ -47,6 +47,33 @@ namespace WorldGen {
 		biomeHints = std::move(biomes);
 		return true;
 	}
+	bool ExportNatureMask(const wxString& path, int width, int height, const std::vector<uint8_t>& mask, wxString& error) {
+		error.clear();
+		if (path.empty() || path.find(wxUniChar(0)) != wxString::npos || width < 1 || height < 1 ||
+			int64_t(width) * height > 4 * 1024 * 1024 || mask.size() != size_t(width) * height) {
+			error = "Choose an output path and a nature mask matching the exact world dimensions.";
+			return false;
+		}
+		wxImage image(width, height);
+		if (!image.IsOk()) {
+			error = "Could not allocate the nature mask image.";
+			return false;
+		}
+		auto* pixel = image.GetData();
+		for (const auto selected : mask) {
+			const unsigned char value = selected ? 255 : 0;
+			*pixel++ = value;
+			*pixel++ = value;
+			*pixel++ = value;
+		}
+		wxPNGHandler encoder;
+		wxTempFileOutputStream stream(path);
+		if (!stream.IsOk() || !encoder.SaveFile(&image, stream, false) || !stream.Commit()) {
+			error = "Could not finish nature mask: " + path;
+			return false;
+		}
+		return true;
+	}
 	bool ExportGeographyInputs(const Plan& plan, const wxString& prefix, wxString& heightmapPath, wxString& biomeHintsPath, wxString& error, wxString* landMaskPath, wxString* natureMaskPath) {
 		if (prefix.empty() || prefix.find(wxUniChar(0)) != wxString::npos) {
 			error = "Choose a nonempty editable-input filename prefix without NUL.";
@@ -70,7 +97,11 @@ namespace WorldGen {
 			if (!mask.IsOk()) { error = "Could not allocate editable land mask."; return false; }
 			const auto& cells = plan.FindLayer(0)->cells;
 			for (int y = 0; y < plan.settings.height; ++y) for (int x = 0; x < plan.settings.width; ++x) {
-				const auto value = cells[size_t(y) * plan.settings.width + x].terrain == Terrain::Ocean ? 0 : 255;
+				// A bridge is an overlay. Its deck must not become dry land when reimported.
+				const auto& cell = cells[size_t(y) * plan.settings.width + x];
+				const bool ocean = cell.terrain == Terrain::Ocean ||
+					(cell.terrain == Terrain::Bridge && cell.elevation <= plan.settings.seaLevel);
+				const auto value = ocean ? 0 : 255;
 				mask.SetRGB(x, y, value, value, value);
 			}
 			const auto path = prefix + "_land.png";
@@ -78,12 +109,11 @@ namespace WorldGen {
 			if (!stream.IsOk() || !encoder.SaveFile(&mask, stream, false) || !stream.Commit()) { error = "Could not finish editable land mask: " + path; return false; }
 			*landMaskPath = path;
 		}
-		if(natureMaskPath) {
-			wxImage mask(plan.settings.width,plan.settings.height);if(!mask.IsOk()){error="Could not allocate nature mask template.";return false;}
-			mask.SetRGB(wxRect(0,0,plan.settings.width,plan.settings.height),0,0,0);
-			const auto path=prefix+"_nature.png";wxTempFileOutputStream stream(path);
-			if(!stream.IsOk() || !encoder.SaveFile(&mask,stream,false) || !stream.Commit()){error="Could not finish nature mask template.";return false;}
-			*natureMaskPath=path;
+		if (natureMaskPath) {
+			const auto path = prefix + "_nature.png";
+			const std::vector<uint8_t> empty(size_t(plan.settings.width) * plan.settings.height);
+			if (!ExportNatureMask(path, plan.settings.width, plan.settings.height, empty, error)) return false;
+			*natureMaskPath = path;
 		}
 		return true;
 	}

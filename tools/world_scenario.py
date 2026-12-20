@@ -84,7 +84,7 @@ def read_profile(path):
     if not isinstance(profile.get("world", {}), dict):
         raise ValueError("Scenario world settings must be an object")
     limits = {"buildings": (0,64), "buildingLevels": (1,4), "caveDepth": (0,8),
-              "caveEntrances": (1,16), "caveFill": (20,65), "roadWidth": (1,4),
+              "caveEntrances": (1,16), "caveFill": (20,65), "roadWidth": (1,4), "maxBridgeSpan": (0,64),
               "rivers": (0,64), "temperatureBias": (-5000,5000), "moistureBias": (-5000,5000),
               "biomeDetail": (0,100), "mountainLevels": (0,4), "streetVariation": (0,60)}
     for key, value in profile.get("world", {}).items():
@@ -227,7 +227,7 @@ def compile_scenario(profile_path, output, size, seed, legend, catalog, objects=
                  catalog=relative(catalog))
     if objects:
         world["objectProfile"] = relative(objects)
-    recipe = dict(version=4, source="world", pathBase="recipe", seed=seed,
+    recipe = dict(version=5 if world.get("maxBridgeSpan", 0) else 4, source="world", pathBase="recipe", seed=seed,
                   region=dict(originX=0, originY=0, width=size, height=size, z=7),
                   legend=relative(legend), world=world, useSelection=False,
                   pipeline=dict(borderize=True, randomize=True, walls=True),

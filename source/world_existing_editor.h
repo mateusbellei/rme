@@ -21,6 +21,7 @@ namespace WorldEditor {
         uint64_t fingerprint() const;
         size_t changedTiles() const;
         size_t roadTiles() const;
+        bool checkExportPath(const wxString& path, const wxString& activeRecipe, wxString& error) const;
         const std::map<int,size_t>& unknownGrounds() const;
         bool ready() const {return bool(prepared);}
     private:

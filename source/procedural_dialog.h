@@ -13,13 +13,16 @@ class Editor;
 class ProceduralDialog : public wxDialog {
 public:
 	ProceduralDialog(wxWindow* parent, Editor& editor);
+	bool LoadRecipe(const wxString& path);
 
 private:
 	void OnBrowseImage(wxCommandEvent& event);
 	void OnBrowseLegend(wxCommandEvent& event);
 	void OnSaveRecipe(wxCommandEvent& event);
 	void OnLoadRecipe(wxCommandEvent& event);
-	bool LoadRecipe(const wxString& path);
+	void SelectRecipe(const wxString& path);
+	void RefreshSummary();
+	void ShowRegion(const GenerationRegion& region);
 	void OnGenerate(wxCommandEvent& event);
 	void OnModeChanged(wxCommandEvent& event);
 	void OnUseSelectionChanged(wxCommandEvent& event);
@@ -41,7 +44,12 @@ private:
 	wxCheckBox* advanced;
 	wxChoice* recipeChoice;
 	wxArrayString recipeFiles;
+	int activeRecipe = 0;
 	wxStaticText* recipeSummary;
+	wxStaticText* targetSummary;
+	wxStaticBoxSizer* modeBox;
+	GenerationRegion manualRegion;
+	bool usingSelection = false;
 
 	wxRadioButton* rbImageMask;
 	wxRadioButton* rbTextPrompt;

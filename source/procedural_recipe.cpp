@@ -7,9 +7,11 @@
 #include "procedural_recipe.h"
 #include "json.h"
 #include "procedural_json.h"
+#include "world_inputs.h"
 
 #include <fstream>
 #include <filesystem>
+#include <functional>
 #include <sstream>
 #include <wx/file.h>
 #include <wx/filename.h>
@@ -94,10 +96,111 @@ namespace {
 	}
 }
 
-bool ProceduralRecipe::Save(const wxString& path, const GenerationSpec& spec, wxString& error, PathMode paths) {
+static bool ValidateWorldRecipe(const GenerationSpec& spec, wxString& error) {
+	if (spec.source == GenerationSource::WorldPlan) {
+		auto settings = spec.world.settings;
+		settings.width = spec.region.width;
+		settings.height = spec.region.height;
+		std::string problem;
+		if (spec.world.natureFloor < -4 || spec.world.natureFloor > 8) { error="natureFloor must be a relative floor offset in -4..8."; return false; }
+		if (!WorldGen::ValidateSettings(settings, problem)) {
+			error = wxstr(problem);
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool SameExportFile(const wxString& first, const wxString& second) {
+	std::error_code ec;
+	return wxFileName(first).SameAs(wxFileName(second)) ||
+		std::filesystem::equivalent(std::filesystem::u8path(nstr(first)), std::filesystem::u8path(nstr(second)), ec);
+}
+
+static bool CheckExportPaths(const GenerationSpec& spec, const wxString& path, std::vector<wxString> outputs, wxString& error) {
+	outputs.push_back(path);
+	for (size_t i = 0; i < outputs.size(); ++i) {
+		const auto& output = outputs[i];
+		if (output.empty() || output.find(wxUniChar(0)) != wxString::npos || wxDirExists(output)) {
+			error = "Choose a valid output filename for the recipe and each PNG.";
+			return false;
+		}
+		for (size_t j = 0; j < i; ++j) {
+			if (SameExportFile(output, outputs[j])) {
+				error = "Choose distinct output filenames for the recipe and its PNGs.";
+				return false;
+			}
+		}
+		for (const wxString* input : { &spec.world.heightmapPath, &spec.world.biomeHintsPath, &spec.world.landMaskPath,
+				&spec.world.catalogPath, &spec.world.objectProfilePath, &spec.imageMask.legendPath, &spec.imageMask.imagePath,
+				&spec.world.natureMaskPath }) {
+			if (input->find(wxUniChar(0)) != wxString::npos) {
+				error = "Recipe paths cannot contain embedded NUL.";
+				return false;
+			}
+			if (!input->empty() && SameExportFile(output, *input)) {
+				error = "Choose a different export name to preserve the original input: " + *input;
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+bool ProceduralRecipe::CheckEditorOutput(const wxString& path, const wxString& dataDirectory, const GenerationSpec& spec,
+		const wxString& activeRecipe, const wxString& originalMask, wxString& error) {
 	error.clear();
-	if (path.find(wxUniChar(0)) != wxString::npos) {
-		error = "Recipe filename contains an embedded NUL.";
+	if (!CheckExportPaths(spec, path, {}, error)) return false;
+	// Keep the original mask protected even after painting clears its path.
+	for (const auto& input : { activeRecipe, originalMask }) {
+		if (!input.empty() && SameExportFile(path, input)) {
+			error = "Choose another output name to preserve " + input;
+			return false;
+		}
+	}
+	for (const auto* name : { "buildings.json", "world_legend.json", "default_legend.json", "ice_legend.json",
+			"biome_doodads.json", "sidecar.json" }) {
+		const auto input = wxFileName(dataDirectory, name).GetFullPath();
+		if (SameExportFile(path, input)) {
+			error = "Choose another output name to preserve the editor data file " + input;
+			return false;
+		}
+	}
+	return true;
+}
+
+// wxTempFile::Commit removes the previous JSON before renaming on Windows.
+// Use a sibling temporary file and one replacing rename, with explicit cleanup
+// even after a sharing violation has closed the temporary file.
+struct StagedRecipe {
+	wxString temporary;
+	~StagedRecipe() {
+		if (!temporary.empty()) wxRemoveFile(temporary);
+	}
+	bool Write(const wxString& path, const std::string& bytes) {
+		wxFile file;
+		temporary = wxFileName::CreateTempFileName(path, &file);
+		return !temporary.empty() && file.IsOpened() && file.Write(bytes.data(), bytes.size()) == bytes.size() && file.Flush() && file.Close();
+	}
+	bool Commit(const wxString& path) {
+		std::error_code ec;
+		std::filesystem::rename(std::filesystem::u8path(nstr(temporary)), std::filesystem::u8path(nstr(path)), ec);
+		if (ec) return false;
+		temporary.clear();
+		return true;
+	}
+};
+
+static bool StageRecipe(const wxString& path, const GenerationSpec& spec, wxString& error, ProceduralRecipe::PathMode paths, StagedRecipe& output) {
+	using ProceduralRecipe::PathMode;
+	error.clear();
+	if (spec.source == GenerationSource::WorldPlan && spec.useSelection && !spec.world.natureMaskPath.empty()) {
+		error = "Uncheck selection to save a local mask at its original bounds.";
+		return false;
+	}
+	if (!ValidateWorldRecipe(spec, error)) return false;
+	if (!spec.world.natureMask.empty() && spec.world.natureMaskPath.empty()) {
+		error = "Save the painted nature mask with the local recipe. Saving without its PNG would target the entire world.";
 		return false;
 	}
 	wxFileName recipe(path);
@@ -133,7 +236,8 @@ bool ProceduralRecipe::Save(const wxString& path, const GenerationSpec& spec, wx
 
 	json::mObject root = MakeObject();
 	if (spec.world.highlandBrushName.find(wxUniChar(0)) != wxString::npos || spec.world.highlandBrushName.utf8_string().size() > 128 || std::any_of(spec.world.stairItems.begin(),spec.world.stairItems.end(),[](int id){return id<0 || id>65535;})) { error="Invalid highland brush or physical stair IDs."; return false; }
-	root["version"] = json::mValue(4);
+	// Older editors silently ignore maxBridgeSpan. Refuse that lossy replay.
+	root["version"] = json::mValue(spec.world.settings.maxBridgeSpan > 0 ? 5 : 4);
 	if (paths == PathMode::RelativeToRecipe) {
 		root["pathBase"] = json::mValue("recipe");
 	}
@@ -195,6 +299,7 @@ bool ProceduralRecipe::Save(const wxString& path, const GenerationSpec& spec, wx
 	world["wildernessCaveEntry"] = spec.world.settings.wildernessCaveEntry;
 	world["caveFill"] = json::mValue(spec.world.settings.caveFill);
 	world["roadWidth"] = json::mValue(spec.world.settings.roadWidth);
+	world["maxBridgeSpan"] = spec.world.settings.maxBridgeSpan;
 	world["layout"] = json::mValue(spec.world.settings.settlementLayout == WorldGen::SettlementLayout::Blocks ? "blocks" : "organic");
 	world["protectExisting"] = json::mValue(spec.world.protectExisting);
 	world["connectionItemId"] = json::mValue(spec.world.connectionItemId);
@@ -229,13 +334,129 @@ bool ProceduralRecipe::Save(const wxString& path, const GenerationSpec& spec, wx
 		error = "Recipe exceeds the 4 MiB input limit.";
 		return false;
 	}
-	// wxTempFile preserves an existing recipe until the complete replacement is written.
-	wxTempFile output(path);
-	if (!output.IsOpened() || !output.Write(contents.data(), contents.size()) || !output.Commit()) {
+	if (!output.Write(recipe.GetFullPath(), contents)) {
 		error = "Could not finish writing recipe: " + path;
 		return false;
 	}
 	return true;
+}
+
+bool ProceduralRecipe::Save(const wxString& path, const GenerationSpec& spec, wxString& error, PathMode paths) {
+	StagedRecipe output;
+	if (!CheckExportPaths(spec, path, {}, error) || !StageRecipe(path, spec, error, paths, output)) return false;
+	if (!output.Commit(path)) {
+		error = "Could not finish writing recipe: " + path;
+		return false;
+	}
+	return true;
+}
+
+// Publish the recipe last. Stage its PNGs in the destination directory so each
+// rename stays on one volume. Keep the previous PNGs until the JSON is in place.
+static bool ExportBundle(const wxString& path, const GenerationSpec& spec, const std::vector<wxString>& outputs,
+		const std::function<bool(const wxString&)>& encode, wxString& error) {
+	StagedRecipe recipe;
+	if (!StageRecipe(path, spec, error, ProceduralRecipe::PathMode::RelativeToRecipe, recipe)) return false;
+	wxFileName destination(outputs.front());
+	if (!destination.MakeAbsolute()) {
+		error = "Could not resolve the PNG output path.";
+		return false;
+	}
+	const auto folder = wxFileName::CreateTempFileName(destination.GetPathWithSep() + "rme");
+	if (folder.empty() || !wxRemoveFile(folder) || !wxMkdir(folder, 0700)) {
+		error = "Could not stage the PNGs in the export directory.";
+		return false;
+	}
+	const wxString prefix = wxFileName(folder, "input").GetFullPath();
+	// Both encoders use the same suffixes for a full export and a local mask.
+	const char* suffixes[] = { "_nature.png", "_heightmap.png", "_biomes.png", "_land.png" };
+	struct Image {
+		std::filesystem::path target, staged, backup;
+		bool saved = false, published = false;
+	};
+	std::vector<Image> images;
+	for (size_t i = 0; i < outputs.size(); ++i) {
+		const auto staged = prefix + suffixes[i];
+		images.push_back({ std::filesystem::u8path(nstr(outputs[i])), std::filesystem::u8path(nstr(staged)),
+			std::filesystem::u8path(nstr(staged) + ".bak") });
+	}
+	bool ok = encode(prefix);
+	std::error_code ec;
+	for (auto& image : images) {
+		if (!ok) break;
+		if (std::filesystem::exists(image.target, ec)) {
+			std::filesystem::rename(image.target, image.backup, ec);
+			image.saved = !ec;
+		}
+		if (!ec) {
+			std::filesystem::rename(image.staged, image.target, ec);
+			image.published = !ec;
+		}
+		if (ec) {
+			error = "Could not replace a companion PNG for " + path;
+			ok = false;
+		}
+	}
+	if (ok && !recipe.Commit(path)) {
+		error = "Could not replace the recipe: " + path;
+		ok = false;
+	}
+	for (const auto& image : images) {
+		if (!ok && image.saved) {
+			std::filesystem::rename(image.backup, image.target, ec);
+			if (ec) error += "\nCould not restore the previous PNG. Recovery files start with " + prefix;
+		} else if (!ok && image.published) {
+			std::filesystem::remove(image.target, ec);
+			if (ec) error += "\nCould not remove a new companion PNG.";
+		} else if (image.saved) {
+			std::filesystem::remove(image.backup, ec);
+		}
+		if (!image.published) std::filesystem::remove(image.staged, ec);
+	}
+	wxRmdir(folder);
+	return ok;
+}
+
+bool ProceduralRecipe::SaveLocalNature(const wxString& path, const wxString& maskPath, const GenerationSpec& resolved, const WorldGen::Plan& plan, wxString& error) {
+	const auto& region = resolved.region;
+	if (resolved.source != GenerationSource::WorldPlan || resolved.seed != plan.settings.seed ||
+		region.width != plan.settings.width || region.height != plan.settings.height ||
+		resolved.world.natureMask.empty() || !plan.FindLayer(resolved.world.natureFloor)) {
+		error = "Rebuild the world preview and select a nature mask on an available floor before exporting.";
+		return false;
+	}
+	if (!CheckExportPaths(resolved, path, { maskPath }, error)) return false;
+	// Keep the exact original inputs. Reimporting the rendered surface as an
+	// 8-bit heightmap can move roads and reserved tiles under the painted mask.
+	auto local = resolved;
+	local.world.settings = plan.settings;
+	local.world.natureMaskPath = maskPath;
+	local.useSelection = false; // A different selection must not move this mask.
+	return ExportBundle(path, local, { maskPath }, [&](const wxString& temp) {
+		return WorldGen::ExportNatureMask(temp + "_nature.png", region.width, region.height, local.world.natureMask, error);
+	}, error);
+}
+
+bool ProceduralRecipe::ExportEditableWorld(const wxString& path, const wxString& prefix, const GenerationSpec& resolved, const WorldGen::Plan& plan, wxString& error) {
+	if (prefix.empty() || prefix.find(wxUniChar(0)) != wxString::npos) {
+		error = "Choose a nonempty editable-input filename prefix without NUL.";
+		return false;
+	}
+	if (!resolved.world.natureMask.empty() || !resolved.world.natureMaskPath.empty()) {
+		return SaveLocalNature(path, prefix + "_nature.png", resolved, plan, error);
+	}
+	auto editable = resolved;
+	editable.world.settings = plan.settings;
+	editable.useSelection = false;
+	editable.world.heightmapPath = prefix + "_heightmap.png";
+	editable.world.biomeHintsPath = prefix + "_biomes.png";
+	editable.world.landMaskPath = prefix + "_land.png";
+	const std::vector<wxString> outputs { prefix + "_nature.png", editable.world.heightmapPath, editable.world.biomeHintsPath, editable.world.landMaskPath };
+	if (!CheckExportPaths(resolved, path, outputs, error)) return false;
+	return ExportBundle(path, editable, outputs, [&](const wxString& temp) {
+		wxString height, biomes, land, nature;
+		return WorldGen::ExportGeographyInputs(plan, temp, height, biomes, error, &land, &nature);
+	}, error);
 }
 
 bool ProceduralRecipe::Load(const wxString& path, GenerationSpec& result, wxString& error) {
@@ -308,7 +529,7 @@ bool ProceduralRecipe::Load(const wxString& path, GenerationSpec& result, wxStri
 	int recipeVersion = 3;
 	const auto version = object.find("version");
 	if (version != object.end()) {
-		if (version->second.type() != json::int_type || version->second.get_int64() < 1 || version->second.get_int64() > 4) {
+		if (version->second.type() != json::int_type || version->second.get_int64() < 1 || version->second.get_int64() > 5) {
 			error = "Unsupported recipe version.";
 			return false;
 		}
@@ -424,7 +645,7 @@ bool ProceduralRecipe::Load(const wxString& path, GenerationSpec& result, wxStri
 	}
 
 	const auto versionIt = object.find("version");
-	if (versionIt != object.end() && (versionIt->second.type() != json::int_type || versionIt->second.get_int64() < 1 || versionIt->second.get_int64() > 4)) {
+	if (versionIt != object.end() && (versionIt->second.type() != json::int_type || versionIt->second.get_int64() < 1 || versionIt->second.get_int64() > 5)) {
 		error = "Unsupported recipe version.";
 		return false;
 	}
@@ -499,6 +720,7 @@ bool ProceduralRecipe::Load(const wxString& path, GenerationSpec& result, wxStri
 		integer("natureFloor", spec.world.natureFloor);
 		integer("caveFill", spec.world.settings.caveFill);
 		integer("roadWidth", spec.world.settings.roadWidth);
+		integer("maxBridgeSpan", spec.world.settings.maxBridgeSpan);
 		integer("connectionItemId", spec.world.connectionItemId);
 		const auto relief = world.find("relief");
 		if (relief != world.end()) {
@@ -586,17 +808,7 @@ bool ProceduralRecipe::Load(const wxString& path, GenerationSpec& result, wxStri
 		error = "Recipe contains invalid field types, region or numeric settings.";
 		return false;
 	}
-	if (spec.source == GenerationSource::WorldPlan) {
-		auto settings = spec.world.settings;
-		settings.width = spec.region.width;
-		settings.height = spec.region.height;
-		std::string problem;
-		if (spec.world.natureFloor < -4 || spec.world.natureFloor > 8) { error="natureFloor must be a relative floor offset in -4..8."; return false; }
-		if (!WorldGen::ValidateSettings(settings, problem)) {
-			error = wxstr(problem);
-			return false;
-		}
-	}
+	if (!ValidateWorldRecipe(spec, error)) return false;
 	if (spec.world.wallBrushName.find(wxUniChar(0)) != wxString::npos || spec.world.wallBrushName.utf8_string().size() > 128) {
 		error = "World wall brush must be at most 128 bytes without embedded NUL.";
 		return false;

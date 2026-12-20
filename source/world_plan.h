@@ -123,6 +123,7 @@ namespace WorldGen {
 		int caveChambers = 0; // Seeded elliptical rooms before connectivity carving.
 		bool wildernessCaveEntry = false;
 		int roadWidth = 2;
+		int maxBridgeSpan = 0; // Optional straight crossings between inhabited shores, in water tiles.
 		SettlementLayout settlementLayout = SettlementLayout::Organic;
 	};
 

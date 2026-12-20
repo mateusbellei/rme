@@ -1402,9 +1402,40 @@ void ProceduralDialog::OnImproveExisting(wxCommandEvent&) {
     views->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){redraw();});dialog.Bind(wxEVT_SIZE,[&](wxSizeEvent& event){redraw();event.Skip();});
     exportReport->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
         if(!prepared.ready())return;wxFileDialog picker(&dialog,"Export existing-map analysis","","existing-map-analysis.json","JSON (*.json)|*.json",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);if(picker.ShowModal()!=wxID_OK)return;
-        wxString error;if(!WorldEditor::ExportExisting(prepared,picker.GetPath(),error)){g_gui.PopupDialog(&dialog,"Export failed",error,wxOK|wxICON_ERROR);return;}
-        wxFileName prefix(picker.GetPath());prefix.ClearExt();wxPNGHandler encoder;
-        for(int view=0;view<3;++view){auto bitmap=WorldEditor::RenderExisting(prepared,view);wxFileOutputStream file(prefix.GetFullPath()+wxString::Format("_view%d.png",view));if(!file.IsOk() || !encoder.SaveFile(&bitmap,file,false)){g_gui.PopupDialog(&dialog,"Export failed","Could not write analysis PNG.",wxOK|wxICON_ERROR);return;}}
+        wxFileName prefix(picker.GetPath());
+        prefix.ClearExt();
+        wxString error, existing;
+        const auto recipe = activeRecipe ? recipeFiles[activeRecipe - 1] : wxString();
+        wxString viewsByPath[3];
+        for (int view = 0; view < 3; ++view) {
+            auto& path = viewsByPath[view];
+            path = prefix.GetFullPath() + wxString::Format("_view%d.png", view);
+            if (!prepared.checkExportPath(path, recipe, error)) {
+                g_gui.PopupDialog(&dialog, "Choose another export name", error, wxOK | wxICON_ERROR);
+                return;
+            }
+            if (wxFileExists(path)) existing += "\n" + wxFileName(path).GetFullName();
+        }
+        if (!prepared.checkExportPath(picker.GetPath(), recipe, error)) {
+            g_gui.PopupDialog(&dialog, "Choose another export name", error, wxOK | wxICON_ERROR);
+            return;
+        }
+        if (!existing.empty() && g_gui.PopupDialog(&dialog, "Replace analysis images?",
+                "The following images already exist. Replace them?" + existing,
+                wxYES_NO | wxNO_DEFAULT | wxICON_WARNING) != wxID_YES) return;
+        if (!WorldEditor::ExportExisting(prepared, picker.GetPath(), error)) {
+            g_gui.PopupDialog(&dialog, "Export failed", error, wxOK | wxICON_ERROR);
+            return;
+        }
+        wxPNGHandler encoder;
+        for (int view = 0; view < 3; ++view) {
+            auto bitmap = WorldEditor::RenderExisting(prepared, view);
+            wxTempFileOutputStream file(viewsByPath[view]);
+            if (!bitmap.IsOk() || !file.IsOk() || !encoder.SaveFile(&bitmap, file, false) || !file.Commit()) {
+                g_gui.PopupDialog(&dialog, "Export failed", "Could not write " + viewsByPath[view], wxOK | wxICON_ERROR);
+                return;
+            }
+        }
         g_gui.SetStatusText("Existing-map analysis and proposal PNGs exported.");
     });
     apply->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!prepared.ready())return;wxString error;bool success;{wxProgressDialog progress("Improving existing map","Checking preview",100,&dialog,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);success=WorldEditor::ApplyExisting(editor,prepared,error,nullptr,DialogProgress(progress));}if(!success){g_gui.PopupDialog(&dialog,"Improvements not applied",error,wxOK|wxICON_ERROR);return;}dialog.EndModal(wxID_OK);});

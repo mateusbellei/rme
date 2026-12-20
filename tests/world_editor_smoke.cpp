@@ -1426,6 +1426,10 @@ static int RunExistingScenario(const wxString& outputDirectory) {
         Check(preview.analysis().travelAnchors==2,"Recognize ground stairs and object teleports as protected travel anchors");
         Check(preview.unknownGrounds().at(107)==9,"Unknown ground IDs are reported for explicit remapping");
         const auto& scope=preview.region();Check(!preview.analysis().eligible[size_t(36-scope.originY)*scope.width+65-scope.originX],"An outside-selection large sprite protects its visible footprint inside the selection");
+        Check(!preview.checkExportPath(options.profilePath, {}, error) &&
+            !preview.checkExportPath(outputDirectory + "/objects.json", {}, error) &&
+            !preview.checkExportPath(outputDirectory + "/active.json", outputDirectory + "/active.json", error),
+            "Analysis reports and images must preserve the resolved profiles and active recipe");
         Check(WorldEditor::RenderExisting(preview,1).IsOk() && WorldEditor::ExportExisting(preview,outputDirectory+"/analysis.json",error),"Analysis and exact change preview can be exported");
         for(const char* stage:{"Reading existing terrain and protected objects","Finding short gaps between existing paths","Staging existing-map improvements","Decorating biomes","Existing-map preview ready"}) {
             WorldEditor::ExistingPreview cancelled;bool visited=false;

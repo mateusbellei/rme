@@ -7,6 +7,7 @@
 #include "town.h"
 #include <wx/file.h>
 #include "procedural_json.h"
+#include "procedural_recipe.h"
 #include "procedural_common.h"
 #include "procedural_legend.h"
 #include "editor.h"
@@ -1747,8 +1748,18 @@ namespace WorldEditor {
         if(!s.unknown.empty()){text+="\nUnknown ground IDs (preserved):";size_t shown=0;for(const auto& [id,count]:s.unknown){if(shown++==12){text+=" ...";break;}text+=wxString::Format(" %d (%llu)",id,(unsigned long long)count);}}
         return text;
     }
+    bool ExistingPreview::checkExportPath(const wxString& path, const wxString& activeRecipe, wxString& error) const {
+        if (!prepared) {
+            error = "No existing-map analysis to export.";
+            return false;
+        }
+        // The resolved spec also includes the palette inherited from the analysis profile.
+        return ProceduralRecipe::CheckEditorOutput(path, g_gui.GetProceduralDataDirectory(), prepared->spec,
+            activeRecipe, prepared->options.profilePath, error);
+    }
+
     bool ExportExisting(const ExistingPreview& preview,const wxString& path,wxString& error) {
-        if(!preview.prepared){error="No existing-map analysis to export.";return false;}
+        if (!preview.checkExportPath(path, {}, error)) return false;
         const auto& s=*preview.prepared;json::mObject report;report["schemaVersion"]=1;report["source"]="existing-map";report["fingerprint"]=std::to_string(s.baseline);
         report["description"]=nstr(DescribeExisting(preview));
         report["seed"]=json::mValue(uint64_t(s.spec.seed));report["objectSeed"]=json::mValue(uint64_t(s.requestedObjectSeed));report["effectiveObjectSeed"]=json::mValue(uint64_t(s.spec.world.objectSeed.value_or(s.spec.seed)));

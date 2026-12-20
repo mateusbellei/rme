@@ -492,6 +492,16 @@ def main():
         assert len(review["changes"])==review["counts"]["changedTiles"] and not review["objectBrushRejected"]
         assert (Path(reviewed[6])/"world.otbm").read_bytes()==(Path(composed_command[6])/"world.otbm").read_bytes()
         print("PASS: actual-client existing-map interpretation, exact proposals and read-only batch review")
+        # A generated house floor must never be treated as unclassified land.
+        profile_dir = source / "data/procedural/profiles/1098"
+        bindings = json.loads((profile_dir / "existing_map.json").read_text(encoding="utf-8"))["grounds"]
+        floors = {entry["brush"] for entry in bindings if "brush" in entry and entry["terrain"] == "building"}
+        for catalog in profile_dir.glob("*buildings*.json"):
+            templates = json.loads(catalog.read_text(encoding="utf-8"))["templates"]
+            for template in templates:
+                floor = template.get("materials", {}).get("floor")
+                if floor:
+                    assert floor in floors, (catalog.name, floor)
         # Patch constraints must affect actual placement, including shoreline distance.
         constraint_profile = Path(temporary) / "constrained-objects.json"
         for limit in (0, 5):

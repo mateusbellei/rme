@@ -528,7 +528,10 @@ namespace WorldGen {
 			const int margin = std::max(8, std::min(s.width, s.height) / 14);
 			std::vector<int> dryArea;
 			int cityRadius = 0;
-			if (s.settlementLayout == SettlementLayout::Blocks && s.buildingsPerSettlement > 0) {
+			// Organic lots previously considered terrain only after the plaza was fixed.
+			// Rank automatic sites by the same local dry-area budget as blocks.
+			if ((s.settlementLayout == SettlementLayout::Blocks || s.terrainAwareLots) &&
+				s.buildingsPerSettlement > 0 && s.settlementAnchors.empty()) {
 				int largest = 5, across = 1;
 				for (const auto& b : plan.catalog) {
 					largest = std::max(largest, std::max(int(b.rows.size()), int(b.rows.front().size())));

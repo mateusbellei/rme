@@ -788,10 +788,27 @@ static void TestIslandRoadMatrix() {
 	}
 }
 
+static void TestRegionalSites() {
+	Settings s;
+	s.seed = 42;
+	s.buildingsPerSettlement = 6;
+	s.buildingLevels = s.caveDepth = 2;
+	s.biomeDetail = 70;
+	s.diverseSettlements = s.terrainAwareLots = true;
+	Plan plan;
+	std::string error;
+	Check(Build(s, plan, error), "Regional continent must build");
+	const auto report = Validate(plan);
+	Check(report.valid && report.settlementBiomes == 3 && report.largestRoadNetworkTowns == 3,
+		"Regional sites must preserve different habitats and road access");
+	Check(plan.buildings.size() == 18, "Dry catchments should accommodate six modular buildings per town on seed 42");
+}
+
 int main() {
 	try {
 		TestSeparatedRoadNetworks();
 		TestIslandRoadMatrix();
+		TestRegionalSites();
 		TestComposedPlaces();
 		TestRoofsStairsAndHighlands();
 		TestRegionalArchitecture();

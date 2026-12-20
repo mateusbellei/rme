@@ -920,3 +920,21 @@ All three are zero without towns. Walking across grass, taking a cave shortcut
 or using a teleport does not join road networks. These metrics describe planned
 terrain before client decoration. They complement the editor's physical
 navigation checks and do not predict server movement.
+
+### Regional organic sites
+
+Enable `terrainAwareLots` for organic layouts to include nearby dry, buildable
+terrain when scoring automatic plaza candidates. The neighborhood scales with
+the requested building count, largest blueprint and road width. Manual anchors
+retain their coordinates. Existing automatic organic recipes with this option
+can move towns and change downstream roads, buildings and decorations.
+Combine with `diverseSettlements` to prefer distinct biomes before repeats.
+See `data/procedural/recipes/example_regional_roads_1098.json` for a complete
+10.98 example. Space for every building is still subject to the actual
+footprint, access route and catalog constraints.
+
+The standalone diagnostic accepts a final policy argument. Use `default`
+for neither option, `terrain` for terrain-aware lots, `diverse` for biome
+diversity or `regional` for both. For example, run
+`rme_world_plan regional-test 42 256 organic 6 smooth 70 regional`.
+Use `--help` to list arguments without generating files.

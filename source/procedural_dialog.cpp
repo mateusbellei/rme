@@ -24,6 +24,8 @@
 #include <wx/stopwatch.h>
 #include <wx/display.h>
 #include <wx/dir.h>
+#include <wx/notebook.h>
+#include <wx/statline.h>
 
 namespace {
 	wxSize DialogSize(wxWindow* parent, int width, int height) {
@@ -82,31 +84,41 @@ ProceduralDialog::ProceduralDialog(wxWindow* parent, Editor& editor) :
 	content = new wxScrolledWindow(this, wxID_ANY);
 	content->SetScrollRate(0, 16);
 	wxBoxSizer* top = new wxBoxSizer(wxVERTICAL);
-	top->Add(new wxStaticText(content, wxID_ANY, "Choose a recipe, customize your world, then preview and apply."), 0, wxALL, 8);
+	auto* title = new wxStaticText(content, wxID_ANY, "World recipe");
+	title->SetFont(title->GetFont().Bold());
+	top->Add(title, 0, wxALL, 8);
 	recipeChoice = new wxChoice(content, wxID_ANY);
-	recipeChoice->Append("Choose an active-client recipe...");
-	wxDir recipes(g_gui.GetProceduralDataDirectory() + "recipes");
+	recipeChoice->Append("Choose another recipe...");
+	const wxString directory = g_gui.GetProceduralDataDirectory() + "recipes/";
+	wxDir recipes(directory);
 	wxString filename;
-	if (recipes.IsOpened() && recipes.GetFirst(&filename, "*.json", wxDIR_FILES)) do { recipeFiles.Add(filename); } while (recipes.GetNext(&filename));
+	if (recipes.IsOpened() && recipes.GetFirst(&filename, "*.json", wxDIR_FILES)) {
+		do { recipeFiles.Add(directory + filename); } while (recipes.GetNext(&filename));
+	}
 	recipeFiles.Sort();
-	for (const auto& file : recipeFiles) { wxString label = wxFileName(file).GetName(); label.Replace("_", " "); recipeChoice->Append(label); }
+	for (const auto& file : recipeFiles) {
+		wxString label = wxFileName(file).GetName();
+		label.Replace("_", " ");
+		recipeChoice->Append(label);
+	}
 	recipeChoice->SetSelection(0);
 	top->Add(recipeChoice, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
-	recipeSummary = new wxStaticText(content, wxID_ANY, "World planner uses your active client materials. Legacy prompt tools are under Advanced.");
+	recipeSummary = new wxStaticText(content, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
+	recipeSummary->SetMinSize(wxSize(1, 2 * recipeSummary->GetCharHeight() + 6));
 	top->Add(recipeSummary, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
-	advanced = new wxCheckBox(content, wxID_ANY, "Advanced files and legacy generators");
+	advanced = new wxCheckBox(content, wxID_ANY, "Show legend, PNG import and text prompt tools");
 	top->Add(advanced, 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
-	wxStaticBoxSizer* sbMode = new wxStaticBoxSizer(wxVERTICAL, content, "Mode");
+	modeBox = new wxStaticBoxSizer(wxVERTICAL, content, "Mode");
 	rbImageMask = new wxRadioButton(content, ID_MODE_IMAGE, "Image mask -> biomes", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
 	rbTextPrompt = new wxRadioButton(content, ID_MODE_PROMPT, "Text prompt -> map");
 	rbPromptWithImage = new wxRadioButton(content, ID_MODE_PROMPT_IMAGE, "Prompt + reference image");
 	rbWorldPlan = new wxRadioButton(content, ID_MODE_WORLD, "World planner: continents, settlements and caves");
-	sbMode->Add(rbImageMask, 0, wxALL, 4);
-	sbMode->Add(rbTextPrompt, 0, wxALL, 4);
-	sbMode->Add(rbPromptWithImage, 0, wxALL, 4);
-	sbMode->Add(rbWorldPlan, 0, wxALL, 4);
-	top->Add(sbMode, 0, wxEXPAND | wxALL, 8);
+	modeBox->Add(rbImageMask, 0, wxALL, 4);
+	modeBox->Add(rbTextPrompt, 0, wxALL, 4);
+	modeBox->Add(rbPromptWithImage, 0, wxALL, 4);
+	modeBox->Add(rbWorldPlan, 0, wxALL, 4);
+	top->Add(modeBox, 0, wxEXPAND | wxALL, 8);
 
 	wxFlexGridSizer* grid = new wxFlexGridSizer(0, 2, 8, 8);
 	formGrid = grid;
@@ -152,22 +164,22 @@ ProceduralDialog::ProceduralDialog(wxWindow* parent, Editor& editor) :
 	spnReferenceWeight = new wxSpinCtrl(content, ID_REFERENCE_WEIGHT, "0", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 100, 35);
 	grid->Add(spnReferenceWeight, 0, wxEXPAND);
 
-	grid->Add(new wxStaticText(content, wxID_ANY, "Size (w x h x z):"), 0, wxALIGN_CENTER_VERTICAL);
+	grid->Add(new wxStaticText(content, wxID_ANY, "Width / height / floor"), 0, wxALIGN_CENTER_VERTICAL);
 	wxBoxSizer* sizeRow = new wxBoxSizer(wxHORIZONTAL);
-	spnWidth = new wxSpinCtrl(content, wxID_ANY, "512", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 8, 65000, 512);
-	spnHeight = new wxSpinCtrl(content, wxID_ANY, "512", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 8, 65000, 512);
+	spnWidth = new wxSpinCtrl(content, wxID_ANY, "512", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 1, 65000, 512);
+	spnHeight = new wxSpinCtrl(content, wxID_ANY, "512", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 1, 65000, 512);
 	spnZ = new wxSpinCtrl(content, wxID_ANY, "7", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 15, 7);
-	sizeRow->Add(spnWidth, 0, wxRIGHT, 4);
-	sizeRow->Add(spnHeight, 0, wxRIGHT, 4);
-	sizeRow->Add(spnZ, 0);
+	sizeRow->Add(spnWidth, 1, wxRIGHT, 4);
+	sizeRow->Add(spnHeight, 1, wxRIGHT, 4);
+	sizeRow->Add(spnZ, 1);
 	grid->Add(sizeRow, 1, wxEXPAND);
 
-	grid->Add(new wxStaticText(content, wxID_ANY, "Seed:"), 0, wxALIGN_CENTER_VERTICAL);
+	grid->Add(new wxStaticText(content, wxID_ANY, "Master seed"), 0, wxALIGN_CENTER_VERTICAL);
 	spnSeed = new wxSpinCtrlDouble(content, wxID_ANY, "1337", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 4294967295.0, 1337, 1);
 	spnSeed->SetDigits(0);
 	grid->Add(spnSeed, 0, wxEXPAND);
 
-	grid->Add(new wxStaticText(content, wxID_ANY, "Origin (x, y):"), 0, wxALIGN_CENTER_VERTICAL);
+	grid->Add(new wxStaticText(content, wxID_ANY, "Origin X / Y"), 0, wxALIGN_CENTER_VERTICAL);
 	wxBoxSizer* originRow = new wxBoxSizer(wxHORIZONTAL);
 	spnOriginX = new wxSpinCtrl(content, wxID_ANY, "0", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, MAP_MAX_WIDTH, 0);
 	spnOriginY = new wxSpinCtrl(content, wxID_ANY, "0", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, MAP_MAX_HEIGHT, 0);
@@ -179,19 +191,21 @@ ProceduralDialog::ProceduralDialog(wxWindow* parent, Editor& editor) :
 	wxStaticBoxSizer* sbTarget = new wxStaticBoxSizer(wxVERTICAL, content, "Target area");
 	chkUseSelection = new wxCheckBox(content, ID_USE_SELECTION, "Use current map selection");
 	sbTarget->Add(chkUseSelection, 0, wxALL, 4);
-	sbTarget->Add(new wxStaticText(content, wxID_ANY, "Mountains use smaller z; caves use larger z. Surface is usually z=7."), 0, wxALL, 4);
+	targetSummary = new wxStaticText(content, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
+	targetSummary->SetMinSize(wxSize(1, 2 * targetSummary->GetCharHeight() + 6));
+	sbTarget->Add(targetSummary, 0, wxEXPAND | wxALL, 4);
+	chkProtectExisting = new wxCheckBox(content, wxID_ANY, "Protect existing tiles when applying a world");
+	chkProtectExisting->SetValue(true);
+	sbTarget->Add(chkProtectExisting, 0, wxALL, 4);
 	top->Add(sbTarget, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
-	wxStaticBoxSizer* worldBox = new wxStaticBoxSizer(wxVERTICAL, content, "World generation");
-	chkProtectExisting = new wxCheckBox(content, wxID_ANY, "Protect existing tiles");
-	chkProtectExisting->SetValue(true);
-	worldBox->Add(chkProtectExisting, 0, wxALL, 4);
+	auto* actions = new wxBoxSizer(wxHORIZONTAL);
 	btnWorldSettings = new wxButton(content, ID_WORLD_SETTINGS, "World settings...");
-	worldBox->Add(btnWorldSettings, 0, wxALL, 4);
-    auto* improveExisting=new wxButton(content,wxID_ANY,"Analyze / improve existing map...");
-    worldBox->Add(improveExisting,0,wxALL,4);
-    improveExisting->Bind(wxEVT_BUTTON,&ProceduralDialog::OnImproveExisting,this);
-	top->Add(worldBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
+	actions->Add(btnWorldSettings, 1, wxRIGHT, 8);
+	auto* improveExisting = new wxButton(content, wxID_ANY, "Analyze / improve existing map...");
+	actions->Add(improveExisting, 1);
+	improveExisting->Bind(wxEVT_BUTTON, &ProceduralDialog::OnImproveExisting, this);
+	top->Add(actions, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
 	wxStaticBoxSizer* sbPipeline = new wxStaticBoxSizer(wxVERTICAL, content, "Post-processing");
 	chkBorderize = new wxCheckBox(content, ID_BORDERIZE, "Borderize after generation");
@@ -207,27 +221,28 @@ ProceduralDialog::ProceduralDialog(wxWindow* parent, Editor& editor) :
 	sbPipeline->Add(chkSidecar, 0, wxALL, 4);
 	wxBoxSizer* doodadRow = new wxBoxSizer(wxHORIZONTAL);
 	doodadRow->Add(new wxStaticText(content, wxID_ANY, "Doodad density %:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
-	spnDoodadDensity = new wxSpinCtrl(content, ID_DOODAD_DENSITY, "12", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 1, 40, 12);
+	spnDoodadDensity = new wxSpinCtrl(content, ID_DOODAD_DENSITY, "12", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 100, 12);
 	doodadRow->Add(spnDoodadDensity, 0);
 	sbPipeline->Add(doodadRow, 0, wxALL, 4);
 	top->Add(sbPipeline, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
-	wxBoxSizer* bottom = new wxBoxSizer(wxHORIZONTAL);
-	btnGenerate = new wxButton(content, ID_GENERATE, "Generate");
-	bottom->Add(btnGenerate, 0, wxRIGHT, 8);
-	bottom->Add(new wxButton(content, ID_SAVE_RECIPE, "Save recipe..."), 0, wxRIGHT, 8);
-	bottom->Add(new wxButton(content, ID_LOAD_RECIPE, "Load recipe..."), 0, wxRIGHT, 8);
-	bottom->Add(new wxButton(content, wxID_CANCEL, "Close"), 0);
-	top->Add(bottom, 0, wxALIGN_RIGHT | wxALL, 8);
-
 	content->SetSizer(top);
-	wxBoxSizer* outer = new wxBoxSizer(wxVERTICAL);
+	auto* outer = new wxBoxSizer(wxVERTICAL);
 	outer->Add(content, 1, wxEXPAND);
+	outer->Add(new wxStaticLine(this), 0, wxEXPAND);
+	auto* bottom = new wxBoxSizer(wxHORIZONTAL);
+	bottom->Add(new wxButton(this, ID_LOAD_RECIPE, "Load recipe..."), 0, wxRIGHT, 6);
+	bottom->Add(new wxButton(this, ID_SAVE_RECIPE, "Save recipe..."), 0, wxRIGHT, 6);
+	bottom->AddStretchSpacer();
+	btnGenerate = new wxButton(this, ID_GENERATE, "Preview world...");
+	bottom->Add(btnGenerate, 0, wxRIGHT, 6);
+	bottom->Add(new wxButton(this, wxID_CANCEL, "Close"), 0);
+	outer->Add(bottom, 0, wxEXPAND | wxALL, 10);
 	SetSizer(outer);
+	SetMinSize(DialogSize(this, FromDIP(510), FromDIP(450)));
+	SetSize(DialogSize(this, FromDIP(610), FromDIP(690)));
 	Layout();
-	Centre(wxBOTH);
-	SetMinSize(DialogSize(this, 520, 480));
-	SetSize(DialogSize(this, 560, 680));
+	CentreOnParent();
 
 	rbWorldPlan->SetValue(true);
 	UpdateElevationLabel();
@@ -253,36 +268,107 @@ ProceduralDialog::ProceduralDialog(wxWindow* parent, Editor& editor) :
 	Bind(wxEVT_RADIOBUTTON, &ProceduralDialog::OnModeChanged, this, ID_MODE_PROMPT_IMAGE);
 	Bind(wxEVT_CHECKBOX, &ProceduralDialog::OnUseSelectionChanged, this, ID_USE_SELECTION);
 	advanced->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent& event) { OnModeChanged(event); });
-	recipeChoice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { const int index = recipeChoice->GetSelection() - 1; if (index >= 0) LoadRecipe(g_gui.GetProceduralDataDirectory() + "recipes/" + recipeFiles[index]); });
+	recipeChoice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
+		const int index = recipeChoice->GetSelection();
+		if (index == 0) {
+			recipeChoice->SetSelection(activeRecipe);
+			wxCommandEvent event;
+			OnLoadRecipe(event);
+		} else if (index > 0 && !LoadRecipe(recipeFiles[index - 1])) {
+			recipeChoice->SetSelection(activeRecipe);
+		}
+	});
 	Bind(wxEVT_COMBOBOX, &ProceduralDialog::OnPresetChanged, this, ID_PRESET);
-	const int starter = recipeFiles.Index("starter.json");
-	if (starter != wxNOT_FOUND && LoadRecipe(g_gui.GetProceduralDataDirectory() + "recipes/starter.json")) {
-		recipeChoice->SetSelection(starter + 1);
+	chkProtectExisting->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { RefreshSummary(); });
+	for (auto* spin : { spnWidth, spnHeight, spnZ, spnOriginX, spnOriginY }) {
+		spin->Bind(wxEVT_TEXT, [this](wxCommandEvent& event) { RefreshSummary(); event.Skip(); });
 	}
+	const auto starter = directory + "starter.json";
+	if (wxFileExists(starter)) LoadRecipe(starter);
+	RefreshSummary();
+	recipeChoice->SetFocus();
+}
+
+void ProceduralDialog::ShowRegion(const GenerationRegion& region) {
+	spnOriginX->SetValue(region.originX);
+	spnOriginY->SetValue(region.originY);
+	spnWidth->SetValue(region.width);
+	spnHeight->SetValue(region.height);
+	spnZ->SetValue(region.z);
 }
 
 void ProceduralDialog::SyncFromSelection() {
-	if (!chkUseSelection->GetValue() || !editor.hasSelection()) {
-		spnWidth->Enable(true);
-		spnHeight->Enable(true);
-		spnZ->Enable(true);
-		spnOriginX->Enable(true);
-		spnOriginY->Enable(true);
-		return;
+	const bool selected = chkUseSelection->GetValue() && editor.hasSelection();
+	if (selected) {
+		if (!usingSelection) manualRegion = BuildSpecFromDialog().region;
+		const Position lo = editor.selection.minPosition(), hi = editor.selection.maxPosition();
+		GenerationRegion region;
+		region.originX = lo.x;
+		region.originY = lo.y;
+		region.width = hi.x - lo.x + 1;
+		region.height = hi.y - lo.y + 1;
+		region.z = lo.z;
+		ShowRegion(region);
+	} else if (usingSelection) {
+		ShowRegion(manualRegion);
 	}
+	usingSelection = selected;
+	for (auto* spin : { spnWidth, spnHeight, spnZ, spnOriginX, spnOriginY }) spin->Enable(!selected);
+	RefreshSummary();
+}
 
-	const Position minPos = editor.selection.minPosition();
-	const Position maxPos = editor.selection.maxPosition();
-	spnWidth->SetValue(maxPos.x - minPos.x + 1);
-	spnHeight->SetValue(maxPos.y - minPos.y + 1);
-	spnZ->SetValue(minPos.z);
-	spnOriginX->SetValue(minPos.x);
-	spnOriginY->SetValue(minPos.y);
-	spnWidth->Enable(false);
-	spnHeight->Enable(false);
-	spnZ->Enable(false);
-	spnOriginX->Enable(false);
-	spnOriginY->Enable(false);
+void ProceduralDialog::RefreshSummary() {
+	const auto& settings = worldSettings.settings;
+	const bool world = rbWorldPlan->GetValue();
+	const bool local = world && !worldSettings.natureMaskPath.empty();
+	wxString summary;
+	if (world) {
+		summary = wxString::Format("%s  |  Towns %d  |  Buildings per town %d  |  Upper floors %d  |  Cave levels %d",
+			settings.shape == WorldGen::LandShape::Continent ? "Continent" : "Archipelago",
+			settings.settlementCount, settings.buildingsPerSettlement, settings.buildingLevels - 1, settings.caveDepth);
+		wxArrayString fixed;
+		if (!worldSettings.heightmapPath.empty() || !worldSettings.biomeHintsPath.empty() || !worldSettings.landMaskPath.empty()) fixed.Add("PNG terrain");
+		if (!settings.settlementAnchors.empty()) fixed.Add("town centers");
+		if (settings.caveSeed) fixed.Add(wxString::Format("cave seed %u", *settings.caveSeed));
+		if (worldSettings.objectSeed) fixed.Add(wxString::Format("object seed %u", *worldSettings.objectSeed));
+		wxString fixedList = wxJoin(fixed, ',');
+		fixedList.Replace(",", ", ");
+		summary += fixed.empty() ? wxString("\nCaves and objects use the master seed.") : "\nFixed inputs  |  " + fixedList;
+	} else {
+		summary = "Direct generation uses the fields below. Review the target before generating.\nSwitch to World planner for a preview with multiple floors.";
+	}
+	recipeSummary->SetLabelText(summary);
+	recipeSummary->SetToolTip(summary + (activeRecipe ? "\n" + recipeFiles[activeRecipe - 1] : wxString()));
+	const bool selection = chkUseSelection->GetValue();
+	const auto region = BuildSpecFromDialog().region;
+	auto target = wxString::Format("X %d..%d    Y %d..%d    Surface z=%d", region.originX, region.originX + region.width - 1,
+		region.originY, region.originY + region.height - 1, region.z);
+	wxString reason;
+	if (selection && !editor.hasSelection()) reason = "No tiles selected. Uncheck selection to use the recipe area.";
+	else if (selection && editor.selection.minPosition().z != editor.selection.maxPosition().z) reason = "Select tiles on one floor only.";
+	else if (world) {
+		auto current = settings;
+		current.width = region.width;
+		current.height = region.height;
+		std::string issue;
+		if (!WorldGen::ValidateSettings(current, issue)) reason = wxstr(issue);
+		else if (region.originX + region.width > editor.map.getWidth() || region.originY + region.height > editor.map.getHeight())
+			reason = wxString::Format("Outside the %d x %d map. Change the origin or size.", editor.map.getWidth(), editor.map.getHeight());
+		else if (region.z < std::max(current.buildingLevels - 1, current.mountainLevels) || region.z + current.caveDepth > MAP_MAX_LAYER)
+			reason = "Adjust the surface floor or reduce building, mountain or cave levels.";
+		else if (local && selection) reason = "Uncheck selection to use the local mask at its saved origin.";
+	}
+	if (selection) target += "    |    Selection bounds";
+	if (!reason.empty()) target += "\n" + reason;
+	else if (local && chkProtectExisting->GetValue()) target += "\nPreview only. Local nature editing requires replacement of existing tiles.";
+	else if (local) target += wxString::Format("\nReplace nature inside the mask on z=%d only.", region.z + worldSettings.natureFloor);
+	else if (selection) target += "\nGeneration fills the rectangle. Improve edits selected tiles only.";
+	else if (world && !chkProtectExisting->GetValue()) target += "\nApplying can replace existing ground and objects across all planned floors.";
+	else target += "\nSmaller z is above the surface. Larger z is underground.";
+	targetSummary->SetLabelText(target);
+	targetSummary->SetToolTip(target);
+	btnGenerate->Enable(reason.empty());
+	btnGenerate->SetToolTip(reason.empty() ? wxString(world ? "Inspect terrain and floors before applying." : "Generate directly into the map.") : reason);
 }
 
 void ProceduralDialog::UpdateElevationLabel() {
@@ -303,7 +389,7 @@ void ProceduralDialog::OnUseSelectionChanged(wxCommandEvent& event) {
 void ProceduralDialog::OnModeChanged(wxCommandEvent& event) {
 	if (!advanced->GetValue() && !rbWorldPlan->GetValue()) rbWorldPlan->SetValue(true);
 	const bool worldMode = rbWorldPlan->GetValue();
-	for (auto* radio : { rbImageMask, rbTextPrompt, rbPromptWithImage }) radio->Show(advanced->GetValue());
+	content->GetSizer()->Show(modeBox, advanced->GetValue());
 	auto row = [&](size_t index, bool visible) { formGrid->Show(index * 2, visible); formGrid->Show(index * 2 + 1, visible); };
 	row(0, !worldMode); row(1, advanced->GetValue());
 	for (size_t index : { size_t(2), size_t(3), size_t(4), size_t(5) }) row(index, !worldMode);
@@ -330,6 +416,7 @@ void ProceduralDialog::OnModeChanged(wxCommandEvent& event) {
 	} else if (!worldMode && txtLegendPath->GetValue().EndsWith("world_legend.json")) {
 		txtLegendPath->SetValue(g_gui.GetProceduralDataDirectory() + "default_legend.json");
 	}
+	RefreshSummary();
 	content->Layout(); content->FitInside();
 }
 
@@ -437,12 +524,10 @@ GenerationSpec ProceduralDialog::BuildSpecFromDialog() const {
 void ProceduralDialog::ApplySpecToDialog(const GenerationSpec& spec) {
 	worldSettings = spec.world;
 	chkProtectExisting->SetValue(spec.world.protectExisting);
-	spnOriginX->SetValue(spec.region.originX);
-	spnOriginY->SetValue(spec.region.originY);
-	spnWidth->SetValue(spec.region.width);
-	spnHeight->SetValue(spec.region.height);
-	spnZ->SetValue(spec.region.z);
-	chkUseSelection->SetValue(spec.useSelection);
+	const bool keepSelection = chkUseSelection->GetValue() && editor.hasSelection() && spec.world.natureMaskPath.empty();
+	usingSelection = false;
+	ShowRegion(spec.region);
+	chkUseSelection->SetValue(spec.useSelection || keepSelection);
 	spnSeed->SetValue(static_cast<double>(spec.seed));
 	SetPresetSelection(spec.preset);
 	spnElevation->SetValue(spec.elevation.maxLevels);
@@ -461,7 +546,7 @@ void ProceduralDialog::ApplySpecToDialog(const GenerationSpec& spec) {
 	rbImageMask->SetValue(spec.source == GenerationSource::ImageMask);
 	rbTextPrompt->SetValue(spec.source == GenerationSource::TextPrompt);
 	rbPromptWithImage->SetValue(spec.source == GenerationSource::PromptWithImage);
-	if (spec.source != GenerationSource::WorldPlan) advanced->SetValue(true);
+	advanced->SetValue(spec.source != GenerationSource::WorldPlan);
 	{
 		wxCommandEvent modeEvent;
 		OnModeChanged(modeEvent);
@@ -491,6 +576,8 @@ void ProceduralDialog::OnSaveRecipe(wxCommandEvent& event) {
 	wxString error;
 	if (!ProceduralRecipe::Save(dlg.GetPath(), BuildSpecFromDialog(), error, ProceduralRecipe::PathMode::RelativeToRecipe)) {
 		g_gui.PopupDialog(this, "Save failed", error, wxOK | wxICON_ERROR);
+	} else {
+		SelectRecipe(dlg.GetPath());
 	}
 }
 
@@ -510,11 +597,23 @@ bool ProceduralDialog::LoadRecipe(const wxString& path) {
 		return false;
 	}
 	ApplySpecToDialog(spec);
-	const int index = recipeFiles.Index(wxFileName(path).GetFullName());
-	recipeChoice->SetSelection(index == wxNOT_FOUND ? 0 : index + 1);
-	recipeSummary->SetLabel("Recipe: " + wxFileName(path).GetFullName());
-	recipeSummary->SetToolTip(path);
+	SelectRecipe(path);
 	return true;
+}
+
+void ProceduralDialog::SelectRecipe(const wxString& path) {
+	const wxFileName chosen(path);
+	size_t index = 0;
+	while (index < recipeFiles.size() && !chosen.SameAs(wxFileName(recipeFiles[index]))) ++index;
+	if (index == recipeFiles.size()) {
+		recipeFiles.Add(path);
+		const bool bundled = wxFileName::DirName(chosen.GetPath()).SameAs(wxFileName::DirName(g_gui.GetProceduralDataDirectory() + "recipes"));
+		recipeChoice->Append((bundled ? "Saved - " : "External - ") + chosen.GetFullName());
+	}
+	activeRecipe = int(index) + 1;
+	recipeChoice->SetSelection(activeRecipe);
+	recipeChoice->SetToolTip(path);
+	RefreshSummary();
 }
 
 void ProceduralDialog::OnGenerate(wxCommandEvent& event) {
@@ -533,11 +632,23 @@ void ProceduralDialog::OnGenerate(wxCommandEvent& event) {
 
 void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	wxDialog dialog(this, wxID_ANY, "World settings", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
-	auto* content = new wxScrolledWindow(&dialog, wxID_ANY);
-	content->SetScrollRate(0, 16);
-	wxBoxSizer* layout = new wxBoxSizer(wxVERTICAL);
-	wxFlexGridSizer* grid = new wxFlexGridSizer(0, 2, 8, 8);
-	grid->AddGrowableCol(1);
+	auto* pages = new wxNotebook(&dialog, wxID_ANY);
+	wxScrolledWindow* content = nullptr;
+	wxFlexGridSizer* grid = nullptr;
+	auto page = [&](const wxString& title, const wxString& hint) {
+		content = new wxScrolledWindow(pages, wxID_ANY);
+		content->SetScrollRate(12, 12);
+		auto* layout = new wxBoxSizer(wxVERTICAL);
+		auto* intro = new wxStaticText(content, wxID_ANY, hint);
+		intro->Wrap(FromDIP(540));
+		layout->Add(intro, 0, wxALL, 12);
+		grid = new wxFlexGridSizer(0, 2, 8, 8);
+		grid->AddGrowableCol(1);
+		layout->Add(grid, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+		content->SetSizer(layout);
+		pages->AddPage(content, title);
+	};
+	page("Terrain", "Shape the coast, mountains and rivers. PNG inputs can constrain terrain even when the master seed changes.");
 	grid->Add(new wxStaticText(content, wxID_ANY, "Land shape:"), 0, wxALIGN_CENTER_VERTICAL);
 	wxChoice* shape = new wxChoice(content, wxID_ANY);
 	shape->Append("Continent");
@@ -550,13 +661,6 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 		grid->Add(control, 1, wxEXPAND);
 		return control;
 	};
-	grid->Add(new wxStaticText(content, wxID_ANY, "Settlement layout:"), 0, wxALIGN_CENTER_VERTICAL);
-	auto* settlementLayout = new wxChoice(content, wxID_ANY);
-	settlementLayout->Append("Organic village lots");
-	settlementLayout->Append("City street blocks");
-	settlementLayout->Append("Staggered village lots");
-	settlementLayout->SetSelection(worldSettings.settings.staggeredLots ? 2 : worldSettings.settings.settlementLayout == WorldGen::SettlementLayout::Blocks ? 1 : 0);
-	grid->Add(settlementLayout, 1, wxEXPAND);
 	const auto& settings = worldSettings.settings;
 	auto* sea = spin("Sea level (2000-6500):", 2000, 6500, settings.seaLevel);
 	auto* roughness = spin("Coast roughness %:", 0, 100, settings.coastRoughness);
@@ -577,6 +681,16 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	riverWidth->SetSelection((settings.riverWidth - 1) / 2);
 	grid->Add(riverWidth, 1, wxEXPAND);
 	auto* rivers = spin("River sources:", 0, 64, settings.riverCount);
+	auto* mountainLevels = spin("Mountain floors above surface:", 0, 4, settings.mountainLevels);
+
+	page("Towns & roads", "Set placement and building targets. Some lots may be skipped to preserve access and terrain.");
+	grid->Add(new wxStaticText(content, wxID_ANY, "Settlement layout:"), 0, wxALIGN_CENTER_VERTICAL);
+	auto* settlementLayout = new wxChoice(content, wxID_ANY);
+	settlementLayout->Append("Organic village lots");
+	settlementLayout->Append("City street blocks");
+	settlementLayout->Append("Staggered village lots");
+	settlementLayout->SetSelection(worldSettings.settings.staggeredLots ? 2 : worldSettings.settings.settlementLayout == WorldGen::SettlementLayout::Blocks ? 1 : 0);
+	grid->Add(settlementLayout, 1, wxEXPAND);
 	auto* towns = spin("Settlements:", 0, 32, settings.settlementCount);
 	grid->Add(new wxStaticText(content, wxID_ANY, "Authored settlement centers:"), 0, wxALIGN_CENTER_VERTICAL);
 	auto* fixedCenters = new wxCheckBox(content, wxID_ANY, "Keep recipe anchors (uncheck for automatic sites)");
@@ -584,20 +698,22 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	fixedCenters->Enable(!settings.settlementAnchors.empty());
 	grid->Add(fixedCenters, 0, wxEXPAND);
 	towns->Enable(settings.settlementAnchors.empty());
-	fixedCenters->Bind(wxEVT_CHECKBOX, [=](wxCommandEvent&) { towns->Enable(!fixedCenters->GetValue()); });
+	fixedCenters->Bind(wxEVT_CHECKBOX, [=](wxCommandEvent&) { towns->Enable(!fixedCenters->GetValue()); if (fixedCenters->GetValue()) towns->SetValue(int(settings.settlementAnchors.size())); });
 	grid->Add(new wxStaticText(content, wxID_ANY, "Settlement habitats:"), 0, wxALIGN_CENTER_VERTICAL);
 	auto* diverseSettlements = new wxCheckBox(content, wxID_ANY, "Prefer different biomes");
 	diverseSettlements->SetValue(settings.diverseSettlements);
 	grid->Add(diverseSettlements, 0, wxEXPAND);
 	auto* buildings = spin("Buildings per settlement:", 0, 64, settings.buildingsPerSettlement);
 	auto* floors = spin("Building floors:", 1, 4, settings.buildingLevels);
-	auto* mountainLevels = spin("Mountain floors above surface:", 0, 4, settings.mountainLevels);
 	grid->Add(new wxStaticText(content,wxID_ANY,"Mountain roads:"),0,wxALIGN_CENTER_VERTICAL);
 	auto* passes=new wxCheckBox(content,wxID_ANY,"Allow costly passes through ridges");
 	passes->SetValue(settings.mountainPasses);grid->Add(passes,0,wxEXPAND);
     grid->Add(new wxStaticText(content,wxID_ANY,"Building sites:"),0,wxALIGN_CENTER_VERTICAL);
     auto* terrainLots=new wxCheckBox(content,wxID_ANY,"Prefer flat dry sites");terrainLots->SetValue(settings.terrainAwareLots);grid->Add(terrainLots,0,wxEXPAND);
 	auto* streetVariation = spin("Street irregularity %:", 0, 60, settings.streetVariation);
+	auto* road = spin("Road width:", 1, 4, settings.roadWidth);
+
+	page("Caves & travel", "Choose underground levels and travel links. Physical stairs need compatible directional items.");
 	grid->Add(new wxStaticText(content, wxID_ANY, "Vertical travel:"), 0, wxALIGN_CENTER_VERTICAL);
 	auto* physicalStairs = new wxCheckBox(content, wxID_ANY, "Physical directional stairs");
 	physicalStairs->SetValue(settings.physicalStairs); grid->Add(physicalStairs, 0, wxEXPAND);
@@ -611,10 +727,11 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	auto* wildEntry=new wxCheckBox(content,wxID_ANY,"Prefer wilderness outside towns");
 	wildEntry->SetValue(settings.wildernessCaveEntry);grid->Add(wildEntry,0,wxEXPAND);
 	auto* fill = spin("Cave initial rock density %:", 20, 65, settings.caveFill);
-	auto* road = spin("Road width:", 1, 4, settings.roadWidth);
 	auto* travel = spin("Travel teleport server ID (0 = auto):", 0, 65535, worldSettings.connectionItemId);
 	travel->Enable(!settings.physicalStairs);
 	physicalStairs->Bind(wxEVT_CHECKBOX,[=](wxCommandEvent&) { travel->Enable(!physicalStairs->GetValue()); });
+
+	page("PNG & materials", "Match catalog and brushes to the loaded client. For local nature, use the original world and paint white only where ground and objects may be replaced.");
 	grid->Add(new wxStaticText(content, wxID_ANY, "Building wall brush:"), 0, wxALIGN_CENTER_VERTICAL);
 	auto* wall = new wxTextCtrl(content, wxID_ANY, worldSettings.wallBrushName);
 	grid->Add(wall, 1, wxEXPAND);
@@ -625,7 +742,7 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	catalogRow->Add(catalog, 1, wxRIGHT, 4);
 	catalogRow->Add(browseCatalog, 0);
 	grid->Add(catalogRow, 1, wxEXPAND);
-	browseCatalog->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+	browseCatalog->Bind(wxEVT_BUTTON, [content, catalog](wxCommandEvent&) {
 		wxFileDialog picker(content, "Choose construction catalog", "", "", "JSON (*.json)|*.json", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 		if (picker.ShowModal() == wxID_OK) {
 			catalog->SetValue(picker.GetPath());
@@ -639,7 +756,7 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 		row->Add(path, 1, wxRIGHT, 4);
 		row->Add(browse, 0);
 		grid->Add(row, 1, wxEXPAND);
-		browse->Bind(wxEVT_BUTTON, [&, path, label, filter](wxCommandEvent&) {wxFileDialog picker(content,label,"","",filter,wxFD_OPEN|wxFD_FILE_MUST_EXIST);if(picker.ShowModal()==wxID_OK){path->SetValue(picker.GetPath());
+		browse->Bind(wxEVT_BUTTON, [content, path, label, filter](wxCommandEvent&) {wxFileDialog picker(content,label,"","",filter,wxFD_OPEN|wxFD_FILE_MUST_EXIST);if(picker.ShowModal()==wxID_OK){path->SetValue(picker.GetPath());
 } });
 		return path;
 	};
@@ -649,6 +766,8 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	auto* natureMask = assetPath("Local nature mask PNG (white = replace):",worldSettings.natureMaskPath,"PNG (*.png)|*.png");
 	auto* natureFloor = spin("Nature mask floor offset (surface = 0):",-4,8,worldSettings.natureFloor);
 	auto* objects = assetPath("Biome object profile (optional):", worldSettings.objectProfilePath, "JSON (*.json)|*.json");
+
+	page("Seeds", "Leave a field blank to follow the master seed. Enter a number from 0 to 4294967295 to keep that input fixed when trying new worlds.");
 	auto seedInput = [&](const wxString& label, const std::optional<uint32_t>& value) {
 		grid->Add(new wxStaticText(content, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
 		auto* control = new wxTextCtrl(content, wxID_ANY, value ? wxString::Format("%u", *value) : wxString());
@@ -658,20 +777,40 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	};
 	auto* caveSeed = seedInput("Cave seed (optional):", settings.caveSeed);
 	auto* objectSeed = seedInput("Object / furniture seed (optional):", worldSettings.objectSeed);
-	layout->Add(grid, 1, wxEXPAND | wxALL, 12);
-	auto* note = new wxStaticText(content, wxID_ANY, "Travel uses validated directional stairs or paired teleports.\nLocal nature masks replace ordinary tiles in an existing world; black pixels preserve.\nThe legend and profiles must match the grounds and brushes of your loaded client.");
-	layout->Add(note, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
-	content->SetSizer(layout);
+	auto* follow = new wxButton(content, wxID_ANY, "Use master seed for both");
+	content->GetSizer()->Add(follow, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
+	follow->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) { caveSeed->Clear(); objectSeed->Clear(); });
+	auto* issue = new wxStaticText(content, wxID_ANY, "");
+	content->GetSizer()->Add(issue, 0, wxEXPAND | wxLEFT | wxRIGHT, 12);
 	auto* outer = new wxBoxSizer(wxVERTICAL);
-	outer->Add(content, 1, wxEXPAND);
+	outer->Add(pages, 1, wxEXPAND | wxALL, 8);
 	outer->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 12);
 	dialog.SetSizer(outer);
-	dialog.SetSize(DialogSize(this, 720, 790));
+	dialog.SetMinSize(DialogSize(this, FromDIP(540), FromDIP(390)));
+	dialog.SetSize(DialogSize(this, FromDIP(700), FromDIP(580)));
 	dialog.CentreOnParent();
-	if (dialog.ShowModal() != wxID_OK) {
-		return;
-	}
 	GenerationWorld candidate = worldSettings;
+	dialog.Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		auto readSeed = [&](wxTextCtrl* field, std::optional<uint32_t>& value) {
+			const auto text = field->GetValue();
+			if (text.empty()) { value.reset(); return true; }
+			unsigned long long number;
+			if (text.find_first_not_of("0123456789") != wxString::npos || !text.ToULongLong(&number) || number > UINT32_MAX) {
+				pages->SetSelection(pages->FindPage(content));
+				issue->SetLabel("Invalid seed. Enter 0 to 4294967295 or leave this field blank.");
+				content->Layout();
+				field->SetFocus();
+				field->SelectAll();
+				return false;
+			}
+			value = uint32_t(number);
+			return true;
+		};
+		if (readSeed(caveSeed, candidate.settings.caveSeed) && readSeed(objectSeed, candidate.objectSeed)) {
+			dialog.EndModal(wxID_OK);
+		}
+	}, wxID_OK);
+	if (dialog.ShowModal() != wxID_OK) return;
 	candidate.settings.staggeredLots = settlementLayout->GetSelection() == 2;
 	candidate.settings.settlementLayout = settlementLayout->GetSelection() == 1 ? WorldGen::SettlementLayout::Blocks : WorldGen::SettlementLayout::Organic;
 	candidate.settings.shape = shape->GetSelection() == 1 ? WorldGen::LandShape::Archipelago : WorldGen::LandShape::Continent;
@@ -709,18 +848,10 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	candidate.natureFloor = natureFloor->GetValue();
 	candidate.natureMask.clear();
 	candidate.objectProfilePath = objects->GetValue();
-	auto parseSeed = [&](wxTextCtrl* control, std::optional<uint32_t>& value) {
-		const wxString text = control->GetValue();
-		if (text.empty()) { value.reset(); return true; }
-		unsigned long long parsed = 0;
-		if (text.find_first_not_of("0123456789") != wxString::npos || !text.ToULongLong(&parsed) || parsed > UINT32_MAX) return false;
-		value = uint32_t(parsed); return true;
-	};
-	if (!parseSeed(caveSeed, candidate.settings.caveSeed) || !parseSeed(objectSeed, candidate.objectSeed)) {
-		g_gui.PopupDialog(this, "Invalid seed", "Use a whole number from 0 to 4294967295, or leave the seed blank. Settings were not changed.", wxOK | wxICON_ERROR);
-		return;
-	}
-	worldSettings = candidate;
+	if (!worldSettings.natureMaskPath.empty() && candidate.natureMaskPath.empty())
+		chkProtectExisting->SetValue(true);
+	worldSettings = std::move(candidate);
+	RefreshSummary();
 }
 
 void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
@@ -877,7 +1008,7 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
         if(picker.ShowModal()!=wxID_OK)return;
         wxFileName prefix(picker.GetPath());prefix.ClearExt();
         const auto maskPath=prefix.GetFullPath()+"_nature.png";
-        if(wxFileExists(maskPath) && g_gui.PopupDialog(&preview,"Replace mask?","Replace the companion nature mask PNG?",wxYES_NO|wxNO_DEFAULT|wxICON_QUESTION)!=wxYES)return;
+        if(wxFileExists(maskPath) && g_gui.PopupDialog(&preview,"Replace mask?","Replace the companion nature mask PNG?",wxYES_NO|wxNO_DEFAULT|wxICON_QUESTION)!=wxID_YES)return;
         if (!ProceduralRecipe::SaveLocalNature(picker.GetPath(), maskPath, resolved, plan, error)) {
             g_gui.PopupDialog(&preview, "Export failed", error, wxOK | wxICON_ERROR);
             return;
@@ -970,7 +1101,7 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		}
 		if (existing && g_gui.PopupDialog(&preview, "Replace companion files?",
 			wxString::Format("This export will replace %u companion file(s), including %s.\nChoose a new name to keep them. Continue?", unsigned(existing), example),
-			wxYES_NO | wxNO_DEFAULT | wxICON_WARNING) != wxYES) return;
+			wxYES_NO | wxNO_DEFAULT | wxICON_WARNING) != wxID_YES) return;
 		std::string exportError;
 		wxBusyCursor busy;
 		if (!WorldGen::ExportDiagnostics(plan, nstr(prefix.GetFullPath()), exportError)) {
@@ -1034,7 +1165,7 @@ void ProceduralDialog::OnImproveExisting(wxCommandEvent&) {
     auto* objects=new wxTextCtrl(&dialog,wxID_ANY,worldSettings.objectProfilePath);objects->SetHint("Blank uses the analysis profile's object palette");objectsRow->Add(objects,1,wxRIGHT,6);auto* browseObjects=new wxButton(&dialog,wxID_ANY,"Browse...");objectsRow->Add(browseObjects,0);layout->Add(objectsRow,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,8);
     auto* variation=new wxBoxSizer(wxHORIZONTAL);variation->Add(new wxStaticText(&dialog,wxID_ANY,"Seed:"),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,6);
     auto* objectSeed=new wxSpinCtrlDouble(&dialog,wxID_ANY,std::to_string(uint32_t(spnSeed->GetValue())),wxDefaultPosition,wxSize(160,-1),wxSP_ARROW_KEYS,0,4294967295.0,spnSeed->GetValue(),1);objectSeed->SetDigits(0);variation->Add(objectSeed,0,wxRIGHT,10);
-    variation->Add(new wxStaticText(&dialog,wxID_ANY,"Density %:"),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,6);auto* density=new wxSpinCtrl(&dialog,wxID_ANY,std::to_string(spnDoodadDensity->GetValue()),wxDefaultPosition,wxSize(70,-1),wxSP_ARROW_KEYS,0,40,spnDoodadDensity->GetValue());variation->Add(density,0);layout->Add(variation,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,8);
+    variation->Add(new wxStaticText(&dialog,wxID_ANY,"Density %:"),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,6);auto* density=new wxSpinCtrl(&dialog,wxID_ANY,std::to_string(spnDoodadDensity->GetValue()),wxDefaultPosition,wxSize(70,-1),wxSP_ARROW_KEYS,0,100,spnDoodadDensity->GetValue());variation->Add(density,0);layout->Add(variation,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,8);
     auto* settings=new wxBoxSizer(wxHORIZONTAL);
     auto* nature=new wxCheckBox(&dialog,wxID_ANY,"Add nature");nature->SetValue(true);settings->Add(nature,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,8);
     auto* paths=new wxCheckBox(&dialog,wxID_ANY,"Join short path gaps");paths->SetValue(true);settings->Add(paths,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,8);

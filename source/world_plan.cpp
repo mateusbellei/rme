@@ -1531,6 +1531,37 @@ namespace WorldGen {
 			fail("Every construction must appear exactly once in its settlement's list.");
 		}
 		if (!report.valid) return report;
+		// Count plaza groups on actual roads, independently of walkable wilderness.
+		if (!plan.settlements.empty()) {
+			std::vector<bool> reached(count, false);
+			std::set<Terrain> habitats;
+			std::vector<Point> frontier;
+			for (const auto& town : plan.settlements) {
+				habitats.insert(town.biome);
+				if (reached[plan.Index(town.center)]) continue;
+				++report.settlementRoadNetworks;
+				frontier.clear();
+				frontier.push_back(town.center);
+				reached[plan.Index(town.center)] = true;
+				int towns = 0;
+				for (size_t i = 0; i < frontier.size(); ++i) {
+					const Point p = frontier[i];
+					if (townCenters.count({p.x, p.y})) ++towns;
+					for (Point d : kDirections) {
+						const Point q{p.x + d.x, p.y + d.y};
+						if (!plan.Contains(q)) continue;
+						const size_t n = plan.Index(q);
+						const Cell& cell = surface->cells[n];
+						if (reached[n] || !IsWalkable(cell)) continue;
+						if (cell.terrain != Terrain::Plaza && cell.terrain != Terrain::Road && cell.terrain != Terrain::Bridge) continue;
+						reached[n] = true;
+						frontier.push_back(q);
+					}
+				}
+				report.largestRoadNetworkTowns = std::max(report.largestRoadNetworkTowns, towns);
+			}
+			report.settlementBiomes = int(habitats.size());
+		}
 		std::vector<int> roots(totalComponents);
 		std::iota(roots.begin(), roots.end(), 0);
 		auto root = [&](int value) { while (roots[value] != value) { roots[value]=roots[roots[value]];value=roots[value]; } return value; };

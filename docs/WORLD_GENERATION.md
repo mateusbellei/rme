@@ -899,3 +899,24 @@ local nature PNG transactions: [WORLD_COMPOSED_PLACES.md](WORLD_COMPOSED_PLACES.
 Use **Analyze / improve existing map...** for conservative additive improvements
 without the original procedural plan. See [WORLD_EXISTING_MAPS.md](WORLD_EXISTING_MAPS.md)
 for interpretation profiles, short path repairs, proposal previews and protections.
+
+## Settlement road networks
+
+The planner grows a minimum-distance tree within each routable region. If a
+search exhausts a region, it uses the visited cells to finish connecting that
+region before starting another. Rivers can be bridged. Oceans and lakes remain
+barriers, and a ridge can be crossed only when mountain passes are enabled.
+Previously a failed route could incorrectly mark a plaza as joined. Seeds
+affected by that bug may generate different roads and building lots.
+
+The editor preview and the diagnostic plan JSON (under `counts`) report
+
+- `settlementRoadNetworks` counts groups of plazas joined by walkable plaza,
+  road or bridge cells using four-way adjacency. A lone plaza counts as one.
+- `largestRoadNetworkTowns` counts towns in the largest such group.
+- `settlementBiomes` counts distinct source biomes at town centers.
+
+All three are zero without towns. Walking across grass, taking a cave shortcut
+or using a teleport does not join road networks. These metrics describe planned
+terrain before client decoration. They complement the editor's physical
+navigation checks and do not predict server movement.

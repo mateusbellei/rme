@@ -1632,19 +1632,37 @@ namespace WorldEditor {
         next->roadChanges.assign(cells.size(),0);
         if(options.connectPaths && !next->analysis.connections.empty() && !profile.road){error="The analysis profile needs roadBrush to improve path gaps.";return false;}
         std::vector<WorldExisting::Connection> accepted;
+        std::vector<WorldGen::Point> roadCells;
         for(const auto& connection:next->analysis.connections) {
             bool valid=true;
             for(const auto p:connection.cells){const auto* tile=editor.map.getTile(PositionFor(spec,p,0));if(!tile || !tile->items.empty())valid=false;}
             if(!valid)continue;
             for(const auto p:connection.cells) {
-                const auto pos=PositionFor(spec,p,0);auto* tile=next->scratch.getTile(pos);ScopedMTRandom random(CellSeed(spec.seed,p.x,p.y,r.z,301));profile.road->draw(&next->scratch,tile,nullptr);tile->update();
-                if(spec.pipeline.borderizeAfter)GroundBrush::doBorders(&next->scratch,tile);
+                const size_t i=size_t(p.y)*r.width+p.x;
+                if(next->roadChanges[i])continue; // Two connections can share part of a path.
+                auto* tile=next->scratch.getTile(PositionFor(spec,p,0));
+                ScopedMTRandom random(CellSeed(spec.seed,p.x,p.y,r.z,301));
+                profile.road->draw(&next->scratch,tile,nullptr);
                 tile->update();
-                if(!TileWalkable(tile) || !tile->ground || tile->ground->isComplex() || !WorldExisting::Road(ExistingTerrain(tile,profile))){error="The chosen path material must produce recognized walkable road ground.";return false;}
-                for(const auto* item:tile->items)if(!item->isBorder() || item->isComplex() || g_items[item->getID()].isGroundTile() || g_items[item->getID()].isFloorChange() || g_items[item->getID()].isTeleport() || g_items[item->getID()].isMetaItem()){error="Path borders must be ordinary nonblocking border items.";return false;}
-                const size_t i=size_t(p.y)*r.width+p.x;layer.cells[i].terrain=WorldGen::Terrain::Road;layer.cells[i].flags=WorldGen::Reserved;next->roadChanges[i]=1;
+                next->roadChanges[i]=1;
+                roadCells.push_back(p);
             }
             accepted.push_back(connection);
+        }
+        // Borders read all eight neighboring grounds. Finish every route first,
+        // then border only the new tiles, leaving authored endpoints untouched.
+        for(const auto p:roadCells) {
+            auto* tile=next->scratch.getTile(PositionFor(spec,p,0));
+            if(spec.pipeline.borderizeAfter) {
+                ScopedMTRandom random(CellSeed(spec.seed,p.x,p.y,r.z,303));
+                GroundBrush::doBorders(&next->scratch,tile);
+                tile->update();
+            }
+            if(!TileWalkable(tile) || !tile->ground || tile->ground->isComplex() || !WorldExisting::Road(ExistingTerrain(tile,profile))){error="The chosen path material must produce recognized walkable road ground.";return false;}
+            for(const auto* item:tile->items)if(!item->isBorder() || item->isComplex() || g_items[item->getID()].isGroundTile() || g_items[item->getID()].isFloorChange() || g_items[item->getID()].isTeleport() || g_items[item->getID()].isMetaItem()){error="Path borders must be ordinary nonblocking border items.";return false;}
+            auto& cell=layer.cells[size_t(p.y)*r.width+p.x];
+            cell.terrain=WorldGen::Terrain::Road;
+            cell.flags=WorldGen::Reserved;
         }
         next->analysis.connections=std::move(accepted);
         WorldGen::DecorationEnvironment environment;

@@ -1160,6 +1160,20 @@ static int RunExistingScenario(const wxString& outputDirectory) {
     try {
         const auto directory=std::filesystem::u8path(nstr(outputDirectory));std::filesystem::create_directories(directory);PrepareRegistry();
         FixtureItem(107,ITEM_GROUP_GROUND);FixtureItem(109,ITEM_GROUP_GROUND);g_items[109].floorChangeDown=true;FixtureItem(400,ITEM_GROUP_CONTAINER,false,ITEM_TYPE_CONTAINER);g_items[400].volume=20;
+        // Distinct inner edges expose a border drawn against a not-yet-repaired neighbor.
+        for(int id=320;id<324;++id)FixtureItem(id,ITEM_GROUP_NONE);
+        pugi::xml_document pathXml;
+        Check(bool(pathXml.load(R"(<materials>
+            <border id="1"><borderitem edge="n" item="320"/><borderitem edge="s" item="321"/>
+                <borderitem edge="e" item="322"/><borderitem edge="w" item="323"/></border>
+            <brush name="fixture grass" type="ground"><item id="100" chance="1"/></brush>
+            <brush name="fixture floor"><border id="1" align="inner" to="fixture grass"/></brush>
+        </materials>)")), "Existing path materials XML");
+        wxArrayString warnings;
+        const auto materials=pathXml.child("materials");
+        Check(g_brushes.unserializeBorder(materials.child("border"),warnings),"Load existing path edges");
+        for(auto brush=materials.child("brush");brush;brush=brush.next_sibling("brush"))
+            Check(g_brushes.unserializeBrush(brush,warnings) && warnings.empty(),"Bind existing path materials");
         const std::string profile=R"({"version":1,"roadBrush":"fixture floor","objectProfile":"objects.json","grounds":[{"id":100,"terrain":"grass"},{"id":101,"terrain":"ocean"},{"brush":"fixture floor","terrain":"road"}]})";
         {std::ofstream f(directory/"profile.json");f<<profile;}
         {std::ofstream f(directory/"objects.json");f<<R"({"version":1,"biomes":{"forest":{"density":180,"brushes":[{"name":"tree bush cactus snow crystal palm"}]}},"scenes":[{"id":"rest","habitats":["forest"],"spacing":24,"radius":3,"chance":100,"objects":[{"x":0,"y":0,"brushes":["tree bush cactus snow crystal palm"]}]}]})";}
@@ -1218,6 +1232,34 @@ static int RunExistingScenario(const wxString& outputDirectory) {
         editor.actionQueue->undo();Check(MapHash(editor.map)==before && !editor.actionQueue->canUndo(),"All improvements undo together");editor.actionQueue->redo();Check(MapHash(editor.map)==improved,"All improvements redo exactly");editor.actionQueue->undo();
         WorldEditor::ExistingPreview replay;Check(WorldEditor::PrepareExisting(editor,options,replay,error) && WorldEditor::ApplyExisting(editor,replay,error) && MapHash(editor.map)==improved,"Same source/scope/seed reproduces the exact additive intervention");editor.actionQueue->undo();
         auto alternate=options;alternate.spec.seed^=1;WorldEditor::ExistingPreview varied;Check(WorldEditor::PrepareExisting(editor,alternate,varied,error) && WorldEditor::ApplyExisting(editor,varied,error) && MapHash(editor.map)!=improved,"An independent improvement seed changes objects without rebuilding authored terrain");editor.actionQueue->undo();
+        {
+            auto paths=options;
+            paths.addNature=false;
+            paths.spec.pipeline.borderizeAfter=true;
+            auto* west=editor.map.getTile(35,48,7);
+            auto* east=editor.map.getTile(40,48,7);
+            WorldEditor::ExistingPreview repair;
+            g_items[320].unpassable=true;
+            Check(!WorldEditor::PrepareExisting(editor,paths,repair,error) && !repair.ready() &&
+                  MapHash(editor.map)==before && !editor.actionQueue->canUndo(),"Reject blocking path borders without publishing a partial repair");
+            g_items[320].unpassable=false;
+            Check(WorldEditor::PrepareExisting(editor,paths,repair,error) && repair.changedTiles()==4 && MapHash(editor.map)==before,"Stage only the four missing path tiles");
+            Check(WorldEditor::ApplyExisting(editor,repair,error),"Apply bordered path repair");
+            for(int x=36;x<40;++x) {
+                const auto* tile=editor.map.getTile(x,48,7);
+                Check(tile->ground->getID()==104 && tile->items.size()==2 &&
+                      ((tile->items[0]->getID()==320 && tile->items[1]->getID()==321) ||
+                       (tile->items[0]->getID()==321 && tile->items[1]->getID()==320)),
+                      "A continuous east-west path has only north and south edges");
+            }
+            Check(editor.map.getTile(35,48,7)==west && editor.map.getTile(40,48,7)==east,"Path borders leave authored endpoints untouched");
+            const auto repaired=MapHash(editor.map);
+            editor.actionQueue->undo();
+            Check(MapHash(editor.map)==before && !editor.actionQueue->canUndo(),"Undo the entire bordered connection at once");
+            editor.actionQueue->redo();
+            Check(MapHash(editor.map)==repaired,"Redo restores the same path edges");
+            editor.actionQueue->undo();
+        }
         // Capture an irregular selection: holes and a disconnected island stay protected.
         for(int y=8;y<72;++y)for(int x=8;x<72;++x)if(!(x>=30 && x<=40 && y>=30 && y<=40))editor.selection.addInternal(editor.map.getTile(x,y,7));
         options.spec.useSelection=true;WorldEditor::ExistingPreview selected;Check(WorldEditor::PrepareExisting(editor,options,selected,error),"Analyze irregular selected tiles: "+nstr(error));

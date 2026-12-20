@@ -13,13 +13,13 @@ class Editor;
 class ProceduralDialog : public wxDialog {
 public:
 	ProceduralDialog(wxWindow* parent, Editor& editor);
+	bool LoadRecipe(const wxString& path);
 
 private:
 	void OnBrowseImage(wxCommandEvent& event);
 	void OnBrowseLegend(wxCommandEvent& event);
 	void OnSaveRecipe(wxCommandEvent& event);
 	void OnLoadRecipe(wxCommandEvent& event);
-	bool LoadRecipe(const wxString& path);
 	void SelectRecipe(const wxString& path);
 	void RefreshSummary();
 	void ShowRegion(const GenerationRegion& region);

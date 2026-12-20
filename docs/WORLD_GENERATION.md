@@ -6,15 +6,33 @@ Tracking: https://github.com/mateusbellei/rme/issues/5
 
 1. Load a matching client and open an empty map of at least 512×512 at surface
    z=7. For the bundled furniture example, use the 10.98 materials/client.
-2. Choose **File → Generate Map… → Load recipe…** and open
-   `data/procedural/recipes/example_furnished_city_1098.json`. For terrain-first
-   exploration with your own legend, try `example_ridged_continent.json`.
-3. Choose **Preview world…**. Inspect the floor/terrain/climate/role views, compare
-   seeds, and adjust **World settings…** from the main dialog as needed. Use
-   **Fit**, **100%**, **200%** or **400%** and the scroll bars to inspect details.
-   Point at a tile to see its map coordinates, terrain and normalized climate.
-4. Choose **Apply displayed world**. One undo restores the previous map; save the
-   result as OTBM normally. Existing tiles are protected by default.
+2. Open **File → Generate Map…** and choose a world recipe from the list.
+   **Load recipe…** opens an external JSON. Hover over the recipe for its full
+   path. The summary shows which terrain PNGs, town centers or seeds constrain
+   the result. A world recipe already supplies the legend and needs no prompt.
+3. Check the target before previewing. A selection supplies a bounding rectangle
+   for a new world. **Analyze / improve existing map…** respects holes in the
+   selection. Uncheck the selection to return to the configured region.
+4. Use **World settings… → Seeds → Use master seed for both** to vary caves and
+   objects along with the world. Terrain PNGs and fixed town centers remain
+   independent controls. Change them under **PNG & materials** and **Towns & roads**.
+5. Choose **Preview world…**. Select a town for 400% zoom, change floors and
+   inspect terrain, climate, building roles or walking distance. Editing the
+   seed suspends Apply, painting and export until **Preview seed** succeeds or
+   the displayed seed is restored. The preview shows the plan, before client
+   brushes and furniture are rendered.
+6. **Apply displayed world** returns to the map at the chosen town or the region
+   center. Existing tiles are protected by default. With protection off, review
+   the confirmation before replacing ground or objects. One undo restores the
+   previous map. Save the result as OTBM normally.
+
+For an existing complete world, **Paint nature replacement** limits changes
+to eligible cells on one floor. Dimmed tiles stay intact. Both **Save mask +
+recipe…** and **Export plan / editable PNGs…** save the painted PNG and a
+relative recipe tied to that region and floor. Keep the original geography
+inputs in place. Exporting a local edit reuses them to keep roads and buildings
+aligned. A full-world export creates fresh terrain PNGs and a blank nature
+template. Use separate output names to keep earlier exports.
 
 For a complete batch bundle, use the command-line section below. The large
 1024×1024 example requires an explicit larger tile budget and is intended for

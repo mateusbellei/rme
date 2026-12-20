@@ -4,6 +4,9 @@
 #include "world_existing_editor.h"
 #include "world_decoration.h"
 #include "procedural_recipe.h"
+#include "procedural_dialog.h"
+#include <wx/modalhook.h>
+#include <wx/notebook.h>
 #include "procedural_common.h"
 #include "world_batch.h"
 #include "json.h"
@@ -642,6 +645,112 @@ static int RunPngScenario(const wxString& outputDirectory) {
 	}
 }
 
+namespace {
+	// Drive the actual wx dialogs using their own events. No external client,
+	// keyboard injection, OS focus, or fixed screen coordinates are required.
+	class WorldDialogTest final : public wxModalDialogHook {
+	public:
+		void Run(Editor& editor, const wxString& recipe) {
+			Register();
+			ProceduralDialog dialog(nullptr, editor);
+			Check(dialog.LoadRecipe(recipe), "Load external recipe through the UI");
+			const auto before = MapHash(editor.map);
+			const int result = dialog.ShowModal();
+			Check(failure.empty(), failure);
+			Check(result == wxID_OK && applied && editor.actionQueue->canUndo() && MapHash(editor.map) != before,
+				"Apply should return directly to the editor with the displayed world");
+			editor.actionQueue->undo();
+			Check(MapHash(editor.map) == before && !editor.actionQueue->canUndo(), "Undo UI generation in one step");
+		}
+
+	private:
+		std::string failure;
+		bool applied = false;
+
+		template<typename T>
+		T* Control(wxDialog* dialog, const wxString& name) {
+			auto* result = dynamic_cast<T*>(wxWindow::FindWindowByName(name, dialog));
+			Check(result != nullptr, "Missing control " + nstr(name));
+			return result;
+		}
+
+		void Dispatch(wxWindow* window, wxEventType type = wxEVT_BUTTON) {
+			wxCommandEvent command(type, window->GetId());
+			command.SetEventObject(window);
+			window->GetEventHandler()->ProcessEvent(command);
+		}
+
+		void Exercise(wxDialog* dialog) {
+			if (dynamic_cast<ProceduralDialog*>(dialog)) {
+				dialog->SetSize(dialog->GetMinSize());
+				dialog->Layout();
+				auto* preview = Control<wxButton>(dialog, "Preview world...");
+				Check(preview->GetParent() == dialog && dialog->GetClientRect().Contains(preview->GetRect()),
+					"Preview must remain visible at minimum size");
+				auto* width = Control<wxSpinCtrl>(dialog, "Region width");
+				const int saved = width->GetValue();
+				width->SetValue(16);
+				Dispatch(width, wxEVT_TEXT);
+				Check(!preview->IsEnabled(), "Invalid dimensions must disable preview");
+				width->SetValue(saved);
+				Dispatch(width, wxEVT_TEXT);
+				Check(preview->IsEnabled(), "Valid dimensions must re-enable preview");
+				Dispatch(Control<wxButton>(dialog, "World settings..."));
+				if (failure.empty()) Dispatch(preview);
+			} else if (dialog->GetTitle() == "World settings") {
+				auto* cave = Control<wxTextCtrl>(dialog, "Cave seed");
+				auto* object = Control<wxTextCtrl>(dialog, "Object seed");
+				object->SetValue("4294967295");
+				cave->SetValue("4294967296");
+				Dispatch(dialog->FindWindow(wxID_OK));
+				Check(dialog->IsModal() && object->GetValue() == "4294967295" && cave->IsShownOnScreen(),
+					"Invalid seeds must keep other edits and reveal the offending field");
+				Dispatch(Control<wxButton>(dialog, "Use master seed for both"));
+				Check(cave->IsEmpty() && object->IsEmpty(), "Both seeds should follow the master seed");
+				Dispatch(dialog->FindWindow(wxID_OK));
+			} else {
+				auto* seed = Control<wxSpinCtrlDouble>(dialog, "Preview seed input");
+				auto* apply = Control<wxButton>(dialog, "Apply displayed world");
+				auto* exportPlan = Control<wxButton>(dialog, "Export plan / editable PNGs...");
+				auto* rebuild = Control<wxButton>(dialog, "Preview seed");
+				Check(apply->IsEnabled() && exportPlan->IsEnabled(), "Fresh preview is actionable");
+				seed->SetValue(seed->GetValue() + 1);
+				Dispatch(seed, wxEVT_TEXT);
+				Check(rebuild->IsEnabled() && !apply->IsEnabled() && !exportPlan->IsEnabled(),
+					"Pending seed must invalidate both Apply and Export");
+				Dispatch(rebuild);
+				Check(!rebuild->IsEnabled() && apply->IsEnabled() && exportPlan->IsEnabled(),
+					"Previewing the new seed restores both actions");
+				auto* town = Control<wxChoice>(dialog, "Jump to town");
+				Check(town->GetCount() > 1, "Town picker must contain a settlement");
+				town->SetSelection(1);
+				Dispatch(town, wxEVT_CHOICE);
+				Check(Control<wxChoice>(dialog, "Preview zoom")->GetStringSelection() == "400%", "Inspect a town at full zoom");
+				Dispatch(apply);
+				applied = dialog->GetReturnCode() == wxID_OK;
+			}
+		}
+
+		int Enter(wxDialog* dialog) override {
+			if (dynamic_cast<wxMessageDialog*>(dialog)) {
+				failure = "Unexpected message during UI regression: " + nstr(dialog->GetTitle());
+				return wxID_CANCEL;
+			}
+			if (!dynamic_cast<ProceduralDialog*>(dialog) && dialog->GetTitle() != "World settings" &&
+				dialog->GetTitle() != "World preview") return wxID_NONE;
+			dialog->CallAfter([this, dialog]() {
+				try { Exercise(dialog); }
+				catch (const std::exception& ex) { failure = ex.what(); }
+				if (dialog->IsModal() && dialog->GetReturnCode() != wxID_OK) {
+					if (failure.empty()) failure = "Dialog did not finish: " + nstr(dialog->GetTitle());
+					dialog->EndModal(wxID_CANCEL);
+				}
+			});
+			return wxID_NONE;
+		}
+	};
+}
+
 static int RunWorldScenario(const wxString& outputDirectory, bool blocks) {
 	try {
 		const std::filesystem::path directory = nstr(outputDirectory);
@@ -995,6 +1104,12 @@ static int RunWorldScenario(const wxString& outputDirectory, bool blocks) {
 		Check(codec.Read(reopened.map, input), "Actual OTBM reader must reload the world");
 		Check(MapHash(reopened.map) == applied, "OTBM round-trip must preserve terrain, walls and teleport destinations");
 		CheckTravel(reopened, resolved, plan);
+		if (!blocks) {
+			Editor interactive(copyBuffer, version);
+			interactive.map.setWidth(512);
+			interactive.map.setHeight(512);
+			WorldDialogTest().Run(interactive, recipePath);
+		}
 		std::ofstream result(directory / "result.txt");
 		result << "PASS: real editor application, material preflight, collision protection, deterministic walls and biome decorations, RNG isolation, single undo/redo and OTBM round-trip\n";
 		std::cout << "PASS: real editor application, material preflight, collision protection, deterministic walls and biome decorations, RNG isolation, single undo/redo and OTBM round-trip\n";

@@ -90,9 +90,9 @@ ProceduralDialog::ProceduralDialog(wxWindow* parent, Editor& editor) :
 	recipeChoice = new wxChoice(content, wxID_ANY);
 	recipeChoice->Append("Choose another recipe...");
 	const wxString directory = g_gui.GetProceduralDataDirectory() + "recipes/";
-	wxDir recipes(directory);
+	wxDir recipes;
 	wxString filename;
-	if (recipes.IsOpened() && recipes.GetFirst(&filename, "*.json", wxDIR_FILES)) {
+	if (wxDir::Exists(directory) && recipes.Open(directory) && recipes.GetFirst(&filename, "*.json", wxDIR_FILES)) {
 		do { recipeFiles.Add(directory + filename); } while (recipes.GetNext(&filename));
 	}
 	recipeFiles.Sort();
@@ -177,6 +177,10 @@ ProceduralDialog::ProceduralDialog(wxWindow* parent, Editor& editor) :
 	grid->Add(new wxStaticText(content, wxID_ANY, "Master seed"), 0, wxALIGN_CENTER_VERTICAL);
 	spnSeed = new wxSpinCtrlDouble(content, wxID_ANY, "1337", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 4294967295.0, 1337, 1);
 	spnSeed->SetDigits(0);
+	spnSeed->SetName("Master seed");
+	spnWidth->SetName("Region width");
+	spnHeight->SetName("Region height");
+	spnZ->SetName("Surface floor");
 	grid->Add(spnSeed, 0, wxEXPAND);
 
 	grid->Add(new wxStaticText(content, wxID_ANY, "Origin X / Y"), 0, wxALIGN_CENTER_VERTICAL);
@@ -777,6 +781,8 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	};
 	auto* caveSeed = seedInput("Cave seed (optional):", settings.caveSeed);
 	auto* objectSeed = seedInput("Object / furniture seed (optional):", worldSettings.objectSeed);
+	caveSeed->SetName("Cave seed");
+	objectSeed->SetName("Object seed");
 	auto* follow = new wxButton(content, wxID_ANY, "Use master seed for both");
 	content->GetSizer()->Add(follow, 0, wxLEFT | wxRIGHT | wxBOTTOM, 12);
 	follow->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) { caveSeed->Clear(); objectSeed->Clear(); });
@@ -869,7 +875,8 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		}
 		return;
 	}
-	wxDialog preview(this, wxID_ANY, "World preview", wxDefaultPosition, DialogSize(this, 760, 850), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+	wxDialog preview(this, wxID_ANY, "World preview", wxDefaultPosition, DialogSize(this, FromDIP(810), FromDIP(870)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+	preview.SetMinSize(DialogSize(this, FromDIP(630), FromDIP(530)));
 	wxBoxSizer* layout = new wxBoxSizer(wxVERTICAL);
 	wxBoxSizer* controls = new wxBoxSizer(wxHORIZONTAL);
 	auto* floors = new wxChoice(&preview, wxID_ANY);
@@ -877,6 +884,10 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		floors->Append(wxString::Format("Floor z=%d%s", resolved.region.z + layer.offsetZ, layer.offsetZ == 0 ? " (surface)" : ""));
 	}
 	floors->SetSelection(0);
+	if (!resolved.world.natureMask.empty()) {
+		for (size_t i = 0; i < plan.layers.size(); ++i)
+			if (plan.layers[i].offsetZ == resolved.world.natureFloor) floors->SetSelection(int(i));
+	}
 	auto* views = new wxChoice(&preview, wxID_ANY);
 	for (const auto* label : { "Terrain", "Elevation", "Moisture", "Temperature", "Construction roles", "Path distance (32 tiles)" }) {
 		views->Append(label);
@@ -889,12 +900,30 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		zoom->Append(label);
 	}
 	zoom->SetSelection(0);
+	auto* town = new wxChoice(&preview, wxID_ANY);
+	auto listTowns = [&]() {
+		town->Clear();
+		town->Append("Map overview");
+		for (const auto& site : plan.settlements) {
+			town->Append(wxString::Format("Town %u (%d, %d)", town->GetCount(), resolved.region.originX + site.center.x, resolved.region.originY + site.center.y));
+		}
+		town->SetSelection(0);
+		town->Enable(!plan.settlements.empty());
+	};
+	listTowns();
+	town->SetToolTip("Zoom to a town and open the editor there after applying the world.");
+	controls->Add(town, 1, wxRIGHT, 8);
 	controls->Add(zoom, 0);
 	layout->Add(controls, 0, wxEXPAND | wxALL, 8);
 	auto* seedRow = new wxBoxSizer(wxHORIZONTAL);
 	seedRow->Add(new wxStaticText(&preview, wxID_ANY, "Try seed:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 	auto* seed = new wxSpinCtrlDouble(&preview, wxID_ANY, std::to_string(plan.settings.seed), wxDefaultPosition, wxSize(150, -1), wxSP_ARROW_KEYS, 0, 4294967295.0, plan.settings.seed, 1);
 	seed->SetDigits(0);
+	seed->SetName("Preview seed input");
+	town->SetName("Jump to town");
+	floors->SetName("Preview floor");
+	views->SetName("Preview layer");
+	zoom->SetName("Preview zoom");
 	seedRow->Add(seed, 1, wxRIGHT, 6);
 	auto* previousSeed = new wxButton(&preview, wxID_ANY, "Previous seed");
 	auto* nextSeed = new wxButton(&preview, wxID_ANY, "Next seed");
@@ -913,7 +942,11 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
     auto* saveMask=new wxButton(&preview,wxID_ANY,"Save mask + recipe...");paintRow->Add(saveMask,0);
     layout->Add(paintRow,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,8);
     paintMode->SetToolTip("Paint on the existing world plan. First stroke starts a black preservation mask on this floor. Only nature is replaced; buildings and travel stay protected. Save to reuse the selection.");
-    WorldGen::Point lastPaint{-1,-1};
+	WorldGen::Point lastPaint{-1,-1};
+	auto* scope = new wxStaticText(&preview, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
+	scope->SetFont(scope->GetFont().Bold());
+	scope->SetMinSize(wxSize(1, scope->GetCharHeight() + 4));
+	layout->Add(scope, 0, wxEXPAND | wxLEFT | wxRIGHT, 8);
 	auto* canvas = new wxScrolledWindow(&preview, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHSCROLL | wxVSCROLL | wxFULL_REPAINT_ON_RESIZE);
 	canvas->SetMinSize(wxSize(120, 100));
 	canvas->SetScrollRate(16, 16);
@@ -926,7 +959,7 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 	auto* description = new wxTextCtrl(&preview, wxID_ANY, "", wxDefaultPosition, wxSize(-1, 95), wxTE_MULTILINE | wxTE_READONLY);
 	layout->Add(description, 0, wxEXPAND | wxLEFT | wxRIGHT, 8);
 	wxBoxSizer* buttons = new wxBoxSizer(wxHORIZONTAL);
-	auto* apply = new wxButton(&preview, wxID_OK, "Apply displayed world");
+	auto* apply = new wxButton(&preview, wxID_ANY, "Apply displayed world");
 	buttons->Add(apply, 0, wxRIGHT, 8);
 	auto* exportPlan = new wxButton(&preview, wxID_ANY, "Export plan / editable PNGs...");
 	buttons->Add(exportPlan, 0, wxRIGHT, 8);
@@ -934,22 +967,61 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 	layout->Add(buttons, 0, wxALIGN_RIGHT | wxALL, 8);
 	preview.SetSizer(layout);
 	wxString cachedDescription;
-    size_t completeTiles=0;
-    auto updateDescription = [&]() {
-        if(cachedDescription.empty())cachedDescription=WorldEditor::Describe(plan,&completeTiles);
-        size_t tiles=completeTiles;
-        description->SetValue(cachedDescription);
-		if(!resolved.world.natureMask.empty()) {
-			tiles=WorldEditor::ApplicationTileCount(resolved,plan);
-			description->AppendText(wxString::Format("\nLOCAL NATURE: %llu replaceable tiles on floor offset %d. Dimmed pixels are preserved. Existing complete world required; grounds and ordinary objects inside the white mask are replaced.",static_cast<unsigned long long>(tiles),resolved.world.natureFloor));
-		}
-		const bool fits = tiles>0 && tiles <= WorldEditor::DefaultTileBudget;
-		apply->Enable(fits);
-		apply->SetToolTip(!tiles ? "The nature mask selects no replaceable natural tiles on this floor." : fits ? "Apply this displayed plan in one undo operation." : "This plan exceeds the editor tile budget. Reduce its size/floors or export in a 64-bit batch with --tile-budget.");
+	size_t completeTiles = 0, tiles = 0;
+	auto enteredSeed = [&]() -> std::optional<uint32_t> {
+		const auto text = seed->GetTextValue();
+		unsigned long long number;
+		if (text.empty() || text.find_first_not_of("0123456789") != wxString::npos ||
+			!text.ToULongLong(&number) || number > UINT32_MAX) return std::nullopt;
+		return uint32_t(number);
 	};
+	auto refreshActions = [&]() {
+		const auto input = enteredSeed();
+		const bool current = input && *input == plan.settings.seed;
+		const bool local = !resolved.world.natureMask.empty();
+		const bool fits = tiles && tiles <= WorldEditor::DefaultTileBudget;
+		const bool locked = local && resolved.world.protectExisting;
+		apply->Enable(current && fits && !locked);
+		exportPlan->Enable(current);
+		saveMask->Enable(current && local);
+		paintMode->Enable(current);
+		paintRadius->Enable(current && paintMode->GetSelection() != 0);
+		seed->Enable(!local);
+		previousSeed->Enable(!local && current);
+		nextSeed->Enable(!local && current);
+		rebuild->Enable(!local && input.has_value() && !current);
+		wxString status = wxString::Format("Seed %u    |    ", plan.settings.seed);
+		if (!input) status += "Enter a whole number between 0 and 4294967295.";
+		else if (!current) status += wxString::Format("Preview seed %u before applying or exporting.", *input);
+		else if (!tiles) status += "No natural tiles selected. Paint on eligible land to enable Apply.";
+		else if (!fits) status += "Tile limit exceeded. Reduce dimensions or floors, or export the plan.";
+		else if (locked) status += "Preview only. Close and uncheck protection to replace local nature.";
+		else if (local) status += wxString::Format("Replace nature on z=%d    |    %u tiles    |    Dimmed tiles stay intact",
+			resolved.region.z + resolved.world.natureFloor, unsigned(tiles));
+		else status += wxString::Format("%u tiles across %u floors    |    %s", unsigned(tiles), unsigned(plan.layers.size()),
+			resolved.world.protectExisting ? "Existing tiles protected" : "Existing tiles may be replaced");
+		scope->SetLabelText(status);
+		scope->SetToolTip(status);
+		apply->SetLabel(local ? "Apply local nature" : "Apply displayed world");
+		apply->SetToolTip(apply->IsEnabled() ? wxString("Apply in one undo operation.") : status);
+	};
+	auto updateDescription = [&]() {
+		if (cachedDescription.empty()) cachedDescription = WorldEditor::Describe(plan, &completeTiles);
+		tiles = resolved.world.natureMask.empty() ? completeTiles : WorldEditor::ApplicationTileCount(resolved, plan);
+		if (description->GetValue() != cachedDescription) description->ChangeValue(cachedDescription);
+		refreshActions();
+	};
+	seed->Bind(wxEVT_TEXT, [&](wxCommandEvent& event) { refreshActions(); event.Skip(); });
+	seed->Bind(wxEVT_SPINCTRLDOUBLE, [&](wxSpinDoubleEvent& event) { refreshActions(); event.Skip(); });
+	paintMode->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { refreshActions(); });
 	wxBitmap rendered;
 	int renderedFloor = -1, renderedView = -1;
 	double previewScale = 1.0;
+	wxPoint margin(0, 0);
+	auto canvasPoint = [&](const wxMouseEvent& event) {
+		const auto pixel = canvas->CalcUnscrolledPosition(event.GetPosition()) - margin;
+		return WorldGen::Point { int(std::floor(pixel.x / previewScale)), int(std::floor(pixel.y / previewScale)) };
+	};
 	auto redraw = [&]() {
 		const int index = floors->GetSelection();
 		if (index < 0) {
@@ -968,7 +1040,10 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		}
 		const wxSize area = canvas->GetClientSize();
 		previewScale = zoom->GetSelection() == 0 ? std::min(std::max(1, area.x) / double(rendered.GetWidth()), std::max(1, area.y) / double(rendered.GetHeight())) : double(1 << (zoom->GetSelection() - 1));
-		canvas->SetVirtualSize(std::max(1, int(rendered.GetWidth() * previewScale)), std::max(1, int(rendered.GetHeight() * previewScale)));
+		const wxSize scaled(std::max(1, int(rendered.GetWidth() * previewScale)), std::max(1, int(rendered.GetHeight() * previewScale)));
+		canvas->SetVirtualSize(scaled);
+		const auto client = canvas->GetClientSize();
+		margin = wxPoint(std::max(0, (client.x - scaled.x) / 2), std::max(0, (client.y - scaled.y) / 2));
 		if (zoom->GetSelection() == 0) {
 			canvas->Scroll(0, 0);
 		}
@@ -980,15 +1055,16 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		dc.Clear();
 		canvas->PrepareDC(dc);
 		// Scale at drawing time: even 4096-square plans avoid a 16384-square bitmap.
+		const auto origin = dc.GetDeviceOrigin() + margin;
+		dc.SetDeviceOrigin(origin.x, origin.y);
 		dc.SetUserScale(previewScale, previewScale);
 		if (rendered.IsOk()) {
 			dc.DrawBitmap(rendered, 0, 0, true);
 		}
 	});
     auto paintAt=[&](wxMouseEvent& event) {
-        if(paintMode->GetSelection()==0 || floors->GetSelection()<0)return;
-        const auto pixel=canvas->CalcUnscrolledPosition(event.GetPosition());
-        const WorldGen::Point point{int(std::floor(pixel.x/previewScale)),int(std::floor(pixel.y/previewScale))};
+        if (!paintMode->IsEnabled() || paintMode->GetSelection() == 0 || floors->GetSelection() < 0 || enteredSeed() != plan.settings.seed) return;
+        const auto point = canvasPoint(event);
         if(!plan.Contains(point)){lastPaint={-1,-1};return;}
         const int floor=plan.layers[floors->GetSelection()].offsetZ;
         if(!resolved.world.natureMask.empty() && resolved.world.natureFloor!=floor){inspection->SetLabel("The current mask belongs to another floor. Return to that floor or close and load a different local recipe.");return;}
@@ -1003,7 +1079,7 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
     canvas->Bind(wxEVT_LEFT_UP,[&](wxMouseEvent& event){lastPaint={-1,-1};if(canvas->HasCapture())canvas->ReleaseMouse();event.Skip();});
     canvas->Bind(wxEVT_MOUSE_CAPTURE_LOST,[&](wxMouseCaptureLostEvent&){lastPaint={-1,-1};});
     saveMask->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
-        if(resolved.world.natureMask.empty()){inspection->SetLabel("Paint a nature selection first.");return;}
+        if (enteredSeed() != plan.settings.seed || resolved.world.natureMask.empty()) return;
         wxFileDialog picker(&preview,"Save local nature recipe","","local-nature.json","JSON recipe (*.json)|*.json",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
         if(picker.ShowModal()!=wxID_OK)return;
         wxFileName prefix(picker.GetPath());prefix.ClearExt();
@@ -1017,8 +1093,7 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
     });
 	canvas->Bind(wxEVT_MOTION, [&](wxMouseEvent& event) {
         if(event.LeftIsDown())paintAt(event);else lastPaint={-1,-1};
-		const wxPoint pixel = canvas->CalcUnscrolledPosition(event.GetPosition());
-		const WorldGen::Point point { int(std::floor(pixel.x / previewScale)), int(std::floor(pixel.y / previewScale)) };
+		const auto point = canvasPoint(event);
 		const int index = floors->GetSelection();
 		if (index >= 0 && plan.Contains(point)) {
 			const auto& layer = plan.layers[index];
@@ -1039,6 +1114,7 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		}
 		if (!generated) {
 			seed->SetValue(double(plan.settings.seed));
+			refreshActions();
 			if (error != "World generation cancelled.") {
 				g_gui.PopupDialog(&preview, "World preview failed", error, wxOK | wxICON_ERROR);
 			}
@@ -1059,6 +1135,8 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 			floors->Append(wxString::Format("Floor z=%d%s", resolved.region.z + layer.offsetZ, layer.offsetZ == 0 ? " (surface)" : ""));
 		}
 		floors->SetSelection(selectedFloor);
+		listTowns();
+		zoom->SetSelection(0);
 		seed->SetValue(double(plan.settings.seed));
 		spnSeed->SetValue(double(plan.settings.seed));
 		updateDescription();
@@ -1066,12 +1144,25 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 	};
 	previousSeed->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { regenerate(plan.settings.seed - uint32_t(1)); });
 	nextSeed->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { regenerate(plan.settings.seed + uint32_t(1)); });
-	rebuild->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { regenerate(uint32_t(seed->GetValue())); });
+	rebuild->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		if (auto requested = enteredSeed()) regenerate(*requested);
+	});
+	town->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) {
+		const int index = town->GetSelection() - 1;
+		zoom->SetSelection(index < 0 ? 0 : 3);
+		redraw();
+		if (index < 0) return;
+		const auto center = plan.settlements[index].center;
+		const auto area = canvas->GetClientSize();
+		canvas->Scroll(std::max(0, int(center.x * previewScale) - area.x / 2) / 16,
+			std::max(0, int(center.y * previewScale) - area.y / 2) / 16);
+	});
 	canvas->Bind(wxEVT_SIZE, [&](wxSizeEvent& event) {redraw();event.Skip(); });
-	zoom->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { redraw(); });
+	zoom->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { if (zoom->GetSelection() == 0) town->SetSelection(0); redraw(); });
 	floors->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { redraw(); });
 	views->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { redraw(); });
 	exportPlan->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		if (enteredSeed() != plan.settings.seed) return;
 		wxFileDialog picker(&preview, "Export plan diagnostics", "", "world-plan.json", "JSON manifest (*.json)|*.json", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
 		if (picker.ShowModal() != wxID_OK) {
 			return;
@@ -1128,6 +1219,19 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		g_gui.SetStatusText(inspection->GetLabel());
 	});
 	apply->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		refreshActions();
+		if (!apply->IsEnabled()) return;
+		if (!resolved.world.protectExisting) {
+			const auto& area = resolved.region;
+			const bool local = !resolved.world.natureMask.empty();
+			const wxString scopeText = local
+				? wxString::Format("Masked nature only on z=%d", area.z + resolved.world.natureFloor)
+				: wxString::Format("Entire plan across %u floors", unsigned(plan.layers.size()));
+			const wxString question = wxString::Format(
+				"%s\nSeed %u, %u target tiles\nX %d..%d, Y %d..%d, surface z=%d\n\nExisting ground and ordinary objects in this target can be replaced. Continue?",
+				scopeText, plan.settings.seed, unsigned(tiles), area.originX, area.originX + area.width - 1, area.originY, area.originY + area.height - 1, area.z);
+			if (g_gui.PopupDialog(&preview, "Confirm replacement", question, wxYES_NO | wxNO_DEFAULT | wxICON_WARNING) != wxID_YES) return;
+		}
 		bool applied = false;
 		{
 			wxProgressDialog progress("Applying world", "Checking target", 100, &preview, wxPD_APP_MODAL | wxPD_CAN_ABORT | wxPD_AUTO_HIDE | wxPD_ELAPSED_TIME);
@@ -1142,13 +1246,25 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 			}
 			return;
 		}
+		if (!resolved.world.natureMask.empty()) {
+			const auto& region = resolved.region;
+			for (size_t i = 0; i < resolved.world.natureMask.size(); ++i) {
+				if (resolved.world.natureMask[i]) {
+					g_gui.SetScreenCenterPosition(Position(region.originX + int(i % region.width), region.originY + int(i / region.width), region.z + resolved.world.natureFloor));
+					break;
+				}
+			}
+		} else if (town->GetSelection() > 0) {
+			const auto center = plan.settlements[town->GetSelection() - 1].center;
+			g_gui.SetScreenCenterPosition(Position(resolved.region.originX + center.x, resolved.region.originY + center.y, resolved.region.z));
+		}
 		preview.EndModal(wxID_OK);
 	});
 	updateDescription();
 	preview.Layout();
 	redraw();
 	preview.CentreOnParent();
-	preview.ShowModal();
+	if (preview.ShowModal() == wxID_OK) EndModal(wxID_OK);
 }
 
 
@@ -1204,5 +1320,6 @@ void ProceduralDialog::OnImproveExisting(wxCommandEvent&) {
         g_gui.SetStatusText("Existing-map analysis and proposal PNGs exported.");
     });
     apply->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!prepared.ready())return;wxString error;bool success;{wxProgressDialog progress("Improving existing map","Checking preview",100,&dialog,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);success=WorldEditor::ApplyExisting(editor,prepared,error,nullptr,DialogProgress(progress));}if(!success){g_gui.PopupDialog(&dialog,"Improvements not applied",error,wxOK|wxICON_ERROR);return;}dialog.EndModal(wxID_OK);});
-    dialog.CentreOnParent();dialog.ShowModal();
+    dialog.CentreOnParent();
+    if (dialog.ShowModal() == wxID_OK) EndModal(wxID_OK);
 }

@@ -804,11 +804,44 @@ static void TestRegionalSites() {
 	Check(plan.buildings.size() == 18, "Dry catchments should accommodate six modular buildings per town on seed 42");
 }
 
+static void TestStaggeredLots() {
+	Settings s;
+	s.width = s.height = 160;
+	s.settlementCount = 1;
+	s.settlementAnchors = {{80, 80}};
+	s.riverCount = 0;
+	s.buildingsPerSettlement = 12;
+	s.buildingLevels = 2;
+	s.staggeredLots = true;
+	GeographyInput input;
+	input.elevation.assign(160 * 160, 6000);
+	input.biomes.assign(160 * 160, Terrain::Grass);
+	std::string error;
+	for (unsigned seed = 0; seed < 12; ++seed) {
+		s.seed = seed;
+		s.terrainAwareLots = seed % 2 != 0;
+		Plan plan, replay;
+		Check(Build(s, plan, error, nullptr, &input) && Validate(plan).valid, "Staggered plans need reachable entrances");
+		Check(plan.buildings.size() == 12 && plan.links.size() == 12, "Staggered lots preserve modular capacity and stairs");
+		int offAxis = 0;
+		for (const auto& b : plan.buildings) {
+			const int dx = std::abs(b.origin.x + b.width / 2 - 80);
+			const int dy = std::abs(b.origin.y + b.height / 2 - 80);
+			if (dx && dy && dx != dy) ++offAxis;
+		}
+		Check(offAxis >= 6, "At least half the buildings must leave the eight radial axes on flat land");
+		Check(Build(s, replay, error, nullptr, &input) && Fingerprint(plan) == Fingerprint(replay), "Staggered plans replay exactly");
+	}
+	s.settlementLayout = SettlementLayout::Blocks;
+	Check(!ValidateSettings(s, error), "Block layouts must not silently ignore staggered lots");
+}
+
 int main() {
 	try {
 		TestSeparatedRoadNetworks();
 		TestIslandRoadMatrix();
 		TestRegionalSites();
+		TestStaggeredLots();
 		TestComposedPlaces();
 		TestRoofsStairsAndHighlands();
 		TestRegionalArchitecture();

@@ -485,7 +485,22 @@ namespace WorldGen {
 				static const Point directions[] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } };
 				for (int ring = 1; ring <= std::max(4, (s.buildingsPerSettlement + 3) / 4); ++ring) {
 					for (int side = 0; side < 8; ++side) {
-						lots.push_back({ { town.center.x + directions[side].x * ring * 10, town.center.y + directions[side].y * ring * 10 }, town.center, town.center, uint32_t(ring * 8 + side) });
+						const uint32_t serial = uint32_t(ring * 8 + side);
+						const Point center{town.center.x + directions[side].x * ring * 10,
+										   town.center.y + directions[side].y * ring * 10};
+						if (s.staggeredLots) {
+							// Extra tangential sites keep the inner band near the plaza.
+							// Keep the radial site available if either flank is obstructed.
+							const int sign = (Hash(s.seed, ordinal, serial) & 1) ? 1 : -1;
+							for (int flank = 0; flank < 2; ++flank) {
+								const uint32_t id = 1024u + serial * 2 + flank;
+								const int offset = sign * (flank ? -1 : 1) * (2 + int(Hash(s.seed, ordinal, id) % 4));
+								const Point shifted{center.x - directions[side].y * offset,
+													center.y + directions[side].x * offset};
+								lots.push_back({shifted, town.center, town.center, id});
+							}
+						}
+						lots.push_back({center, town.center, town.center, serial});
 					}
 				}
 				return lots;
@@ -704,7 +719,8 @@ namespace WorldGen {
                             low=std::min(low,int(cell.elevation));high=std::max(high,int(cell.elevation));
                             wet+=IsWater(cell.terrain) || cell.terrain==Terrain::Void;
                         }
-                        scores[slot.serial]=std::abs(slot.center.x-town.center.x)+std::abs(slot.center.y-town.center.y)+(high-low)/40+wet*30;
+                        const int radialPenalty = s.staggeredLots && s.settlementLayout == SettlementLayout::Organic && slot.serial < 1024 ? 12 : 0;
+                        scores[slot.serial]=radialPenalty+std::abs(slot.center.x-town.center.x)+std::abs(slot.center.y-town.center.y)+(high-low)/40+wet*30;
                     }
                     std::stable_sort(lots.begin(),lots.end(),[&](const LotSlot& a,const LotSlot& b){return scores.at(a.serial)<scores.at(b.serial);});
                 }
@@ -1291,6 +1307,10 @@ namespace WorldGen {
 			error = "World dimensions must be 32..4096 with at most 4,194,304 surface cells.";
 			return false;
 		}
+		if (s.staggeredLots && s.settlementLayout != SettlementLayout::Organic) {
+			error = "Staggered lots require an organic settlement layout.";
+			return false;
+		}
 		if ((s.relief != ReliefStyle::Smooth && s.relief != ReliefStyle::Ridges) || s.biomeDetail < 0 || s.biomeDetail > 100 || (s.shape != LandShape::Continent && s.shape != LandShape::Archipelago) || (s.settlementLayout != SettlementLayout::Organic && s.settlementLayout != SettlementLayout::Blocks) || s.coastRoughness < 0 || s.coastRoughness > 100 || s.temperatureBias < -5000 || s.temperatureBias > 5000 || s.moistureBias < -5000 || s.moistureBias > 5000 || s.riverWidth < 1 || s.riverWidth > 7 || s.riverWidth % 2 == 0 || s.seaLevel < 2000 || s.seaLevel > 6500 || s.riverCount < 0 || s.riverCount > 64 || s.settlementCount < 0 || s.settlementCount > 32 || s.buildingsPerSettlement < 0 || s.buildingsPerSettlement > 64 || s.buildingLevels < 1 || s.buildingLevels > 4 || s.caveDepth < 0 || s.caveDepth > 8 || s.caveEntrances < 1 || s.caveEntrances > 16 || s.caveFill < 20 || s.caveFill > 65 || s.roadWidth < 1 || s.roadWidth > 4 || s.mountainLevels < 0 || s.mountainLevels > 4 || s.streetVariation < 0 || s.streetVariation > 60 || s.caveChambers < 0 || s.caveChambers > 64) {
 			error = "World settings are outside supported ranges.";
 			return false;
@@ -1744,6 +1764,7 @@ namespace WorldGen {
 		if (plan.settings.physicalStairs) { string("physical-stairs"); }
 		if (plan.settings.mountainPasses) string("mountain-passes");
 		if (plan.settings.terrainAwareLots) string("terrain-aware-lots");
+		if (plan.settings.staggeredLots) string("staggered-lots");
 		if (plan.settings.caveChambers) { string("cave-chambers"); add(plan.settings.caveChambers); }
 		if (plan.settings.wildernessCaveEntry) string("wilderness-cave-entry");
 		add(plan.settings.caveDepth);

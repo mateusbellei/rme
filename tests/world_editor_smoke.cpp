@@ -814,6 +814,32 @@ static int RunWorldScenario(const wxString& outputDirectory, bool blocks) {
 			for(int y=12;y<plan.settings.height/2;++y)for(int x=12;x<plan.settings.width/2;++x)local.world.natureMask[size_t(y)*plan.settings.width+x]=1;
             Check(WorldGen::PaintNatureMask(local.world.natureMask,plan.settings.width,plan.settings.height,{12,12},{plan.settings.width/2,plan.settings.height/2},6,true),"Paint a continuous local selection using the preview brush engine");
             Check(WorldGen::PaintNatureMask(local.world.natureMask,plan.settings.width,plan.settings.height,{24,24},{40,24},3,false),"Erase a preservation stroke before applying the local selection");
+			// Reopen the preview export exactly as an editor user would. The original
+			// recipe and PNG are also inputs to the subsequent batch scenario.
+			auto originalInputs = [&]() {
+				std::vector<std::string> bytes;
+				for (const auto* name : { "recipe.json", "heightmap.png", "furnished-catalog.json", "world-legend.json" }) {
+					std::ifstream input(directory / name, std::ios::binary);
+					Check(input.is_open(), "Original world inputs must remain available to subsequent scenarios");
+					bytes.emplace_back(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+				}
+				return bytes;
+			};
+			const auto beforeExport = originalInputs();
+			const auto localPrefix = outputDirectory + "/local-preview";
+			const auto localRecipe = localPrefix + "_editable-recipe.json";
+			const auto expectedChanges = WorldEditor::ApplicationTileCount(local, plan);
+			const bool exported = ProceduralRecipe::ExportEditableWorld(localRecipe, localPrefix, local, plan, error);
+			Check(exported, "Export a painted local recipe: " + nstr(error));
+			Check(originalInputs() == beforeExport, "Local export must preserve all original recipe, geography and client inputs");
+			GenerationSpec reloaded, replay;
+			WorldGen::Plan replayPlan;
+			const bool rebuilt = ProceduralRecipe::Load(localRecipe, reloaded, error) && WorldEditor::BuildPlan(editor, reloaded, replay, replayPlan, error);
+			Check(rebuilt, "Reopen and rebuild the painted preview: " + nstr(error));
+			Check(WorldGen::Fingerprint(replayPlan) == WorldGen::Fingerprint(plan) &&
+				replay.world.natureMask == local.world.natureMask && replay.world.natureFloor == local.world.natureFloor &&
+				replay.world.objectSeed == local.world.objectSeed && WorldEditor::ApplicationTileCount(replay, replayPlan) == expectedChanges,
+				"Reloading the local preview must preserve geography, mask, floor, object seed and change count");
 			std::vector<std::pair<Position,Tile*>> untouched;
 			for(const auto& layer:plan.layers)for(int y=0;y<plan.settings.height;++y)for(int x=0;x<plan.settings.width;++x) {
 				const auto i=size_t(y)*plan.settings.width+x;const auto& cell=layer.cells[i];
@@ -829,9 +855,10 @@ static int RunWorldScenario(const wxString& outputDirectory, bool blocks) {
             Check(accessPreview.IsOk() && accessPreview.GetWidth()==plan.settings.width,"Path-access diagnostic renders the complete selected floor");
 			Check(scopedPreview.IsOk() && scopedPreview.GetBlue(0,0)==basePreview.GetBlue(0,0)/4,"Local preview dims preserved cells");
 			const auto surfaceStart=std::chrono::steady_clock::now();
-			const bool localApplied=WorldEditor::ApplyPlan(editor,local,plan,error,&localStats);
+			const bool localApplied=WorldEditor::ApplyPlan(editor,replay,replayPlan,error,&localStats);
 			if(std::getenv("RME_WORLD_PERF"))std::cout << "METRIC surface " << blocks << ' ' << std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-surfaceStart).count() << ' ' << MapHash(editor.map) << '\n';
 			Check(localApplied,"Local nature generation validates the combined map: "+nstr(error));
+			Check(localStats.changedTiles == expectedChanges, "Applying the reloaded recipe must change exactly the previewed number of tiles");
 			Check(localStats.preparedTiles==localStats.changedTiles && localStats.contextCopies>localStats.preparedTiles,"Only selected tiles are rebuilt; unchanged context is copied once");
 			Check(localStats.changedTiles>0 && localStats.changedTiles<stats.changedTiles && localStats.furniture==0,"Local edit applies only selected natural tiles");
 			for(const auto& [pos,tile]:untouched)Check(editor.map.getTile(pos)==tile,"Every unselected tile, road, building and other floor retains its original tile object");

@@ -47,6 +47,33 @@ namespace WorldGen {
 		biomeHints = std::move(biomes);
 		return true;
 	}
+	bool ExportNatureMask(const wxString& path, int width, int height, const std::vector<uint8_t>& mask, wxString& error) {
+		error.clear();
+		if (path.empty() || path.find(wxUniChar(0)) != wxString::npos || width < 1 || height < 1 ||
+			int64_t(width) * height > 4 * 1024 * 1024 || mask.size() != size_t(width) * height) {
+			error = "Choose an output path and a nature mask matching the exact world dimensions.";
+			return false;
+		}
+		wxImage image(width, height);
+		if (!image.IsOk()) {
+			error = "Could not allocate the nature mask image.";
+			return false;
+		}
+		auto* pixel = image.GetData();
+		for (const auto selected : mask) {
+			const unsigned char value = selected ? 255 : 0;
+			*pixel++ = value;
+			*pixel++ = value;
+			*pixel++ = value;
+		}
+		wxPNGHandler encoder;
+		wxTempFileOutputStream stream(path);
+		if (!stream.IsOk() || !encoder.SaveFile(&image, stream, false) || !stream.Commit()) {
+			error = "Could not finish nature mask: " + path;
+			return false;
+		}
+		return true;
+	}
 	bool ExportGeographyInputs(const Plan& plan, const wxString& prefix, wxString& heightmapPath, wxString& biomeHintsPath, wxString& error, wxString* landMaskPath, wxString* natureMaskPath) {
 		if (prefix.empty() || prefix.find(wxUniChar(0)) != wxString::npos) {
 			error = "Choose a nonempty editable-input filename prefix without NUL.";
@@ -78,12 +105,11 @@ namespace WorldGen {
 			if (!stream.IsOk() || !encoder.SaveFile(&mask, stream, false) || !stream.Commit()) { error = "Could not finish editable land mask: " + path; return false; }
 			*landMaskPath = path;
 		}
-		if(natureMaskPath) {
-			wxImage mask(plan.settings.width,plan.settings.height);if(!mask.IsOk()){error="Could not allocate nature mask template.";return false;}
-			mask.SetRGB(wxRect(0,0,plan.settings.width,plan.settings.height),0,0,0);
-			const auto path=prefix+"_nature.png";wxTempFileOutputStream stream(path);
-			if(!stream.IsOk() || !encoder.SaveFile(&mask,stream,false) || !stream.Commit()){error="Could not finish nature mask template.";return false;}
-			*natureMaskPath=path;
+		if (natureMaskPath) {
+			const auto path = prefix + "_nature.png";
+			const std::vector<uint8_t> empty(size_t(plan.settings.width) * plan.settings.height);
+			if (!ExportNatureMask(path, plan.settings.width, plan.settings.height, empty, error)) return false;
+			*natureMaskPath = path;
 		}
 		return true;
 	}

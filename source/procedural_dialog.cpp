@@ -877,14 +877,11 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
         if(picker.ShowModal()!=wxID_OK)return;
         wxFileName prefix(picker.GetPath());prefix.ClearExt();
         const auto maskPath=prefix.GetFullPath()+"_nature.png";
-        if(wxFileExists(maskPath) && g_gui.PopupDialog(&preview,"Replace mask?","Replace the companion nature mask PNG?",wxYES_NO|wxICON_QUESTION)!=wxYES)return;
-        wxImage image(plan.settings.width,plan.settings.height);
-        if(!image.IsOk()){inspection->SetLabel("Could not allocate mask PNG.");return;}
-        for(int y=0;y<plan.settings.height;++y)for(int x=0;x<plan.settings.width;++x){const uint8_t value=resolved.world.natureMask[size_t(y)*plan.settings.width+x]?255:0;image.SetRGB(x,y,value,value,value);}
-        wxPNGHandler encoder;wxFileOutputStream stream(maskPath);
-        if(!stream.IsOk() || !encoder.SaveFile(&image,stream,false) || !stream.Close()){g_gui.PopupDialog(&preview,"Export failed","Could not write nature mask PNG.",wxOK|wxICON_ERROR);return;}
-        auto saved=resolved;saved.world.natureMaskPath=maskPath;
-        if(!ProceduralRecipe::Save(picker.GetPath(),saved,error,ProceduralRecipe::PathMode::RelativeToRecipe)){g_gui.PopupDialog(&preview,"Export failed",error,wxOK|wxICON_ERROR);return;}
+        if(wxFileExists(maskPath) && g_gui.PopupDialog(&preview,"Replace mask?","Replace the companion nature mask PNG?",wxYES_NO|wxNO_DEFAULT|wxICON_QUESTION)!=wxYES)return;
+        if (!ProceduralRecipe::SaveLocalNature(picker.GetPath(), maskPath, resolved, plan, error)) {
+            g_gui.PopupDialog(&preview, "Export failed", error, wxOK | wxICON_ERROR);
+            return;
+        }
         inspection->SetLabel("Saved local nature recipe and PNG. Reuse them with this complete existing world.");
     });
 	canvas->Bind(wxEVT_MOTION, [&](wxMouseEvent& event) {
@@ -950,33 +947,54 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		}
 		wxFileName prefix(picker.GetPath());
 		prefix.ClearExt();
+		const auto base = prefix.GetFullPath();
+		const char* names[] = { "terrain", "elevation", "moisture", "temperature", "roles", "path-distance" };
+		wxArrayString outputs;
+		outputs.Add(base + "_editable-recipe.json");
+		outputs.Add(base + "_nature.png");
+		if (resolved.world.natureMask.empty()) {
+			for (const auto* suffix : { "_heightmap.png", "_biomes.png", "_land.png" }) outputs.Add(base + suffix);
+		}
+		for (const auto& layer : plan.layers) {
+			outputs.Add(base + wxString::Format("_z%d.ppm", layer.offsetZ));
+			for (const auto* name : names) outputs.Add(base + wxString::Format("_z%d_%s.png", layer.offsetZ, wxString::FromUTF8(name)));
+		}
+		if (!wxFileName(base + ".json").SameAs(picker.GetPath())) outputs.Add(base + ".json");
+		size_t existing = 0;
+		wxString example;
+		for (const auto& output : outputs) {
+			if (wxFileExists(output)) {
+				if (!existing) example = wxFileName(output).GetFullName();
+				++existing;
+			}
+		}
+		if (existing && g_gui.PopupDialog(&preview, "Replace companion files?",
+			wxString::Format("This export will replace %u companion file(s), including %s.\nChoose a new name to keep them. Continue?", unsigned(existing), example),
+			wxYES_NO | wxNO_DEFAULT | wxICON_WARNING) != wxYES) return;
 		std::string exportError;
 		wxBusyCursor busy;
 		if (!WorldGen::ExportDiagnostics(plan, nstr(prefix.GetFullPath()), exportError)) {
 			g_gui.PopupDialog(&preview, "Export failed", wxstr(exportError), wxOK | wxICON_ERROR);
 			return;
 		}
-		GenerationSpec editable = resolved;
-		wxString natureTemplate;
-		editable.world.settings = plan.settings;
-		if (!WorldGen::ExportGeographyInputs(plan, prefix.GetFullPath(), editable.world.heightmapPath, editable.world.biomeHintsPath, error, &editable.world.landMaskPath, &natureTemplate) || !ProceduralRecipe::Save(prefix.GetFullPath() + "_editable-recipe.json", editable, error, ProceduralRecipe::PathMode::RelativeToRecipe)) {
+		if (!ProceduralRecipe::ExportEditableWorld(base + "_editable-recipe.json", base, resolved, plan, error)) {
 			g_gui.PopupDialog(&preview, "Export failed", error, wxOK | wxICON_ERROR);
 			return;
 		}
-		const char* names[] = { "terrain", "elevation", "moisture", "temperature", "roles", "path-distance" };
 		wxPNGHandler encoder;
 		for (const auto& layer : plan.layers) {
 			for (int view = 0; view < 6; ++view) {
 				const wxString filename = prefix.GetFullPath() + wxString::Format("_z%d_%s.png", layer.offsetZ, wxString::FromUTF8(names[view]));
-				wxImage image = WorldEditor::Render(plan, layer.offsetZ, static_cast<WorldEditor::PreviewLayer>(view));
+				wxImage image = WorldEditor::Render(plan, layer.offsetZ, static_cast<WorldEditor::PreviewLayer>(view), &resolved);
 				wxFileOutputStream stream(filename);
-				if (!stream.IsOk() || !encoder.SaveFile(&image, stream, false)) {
+				if (!image.IsOk() || !stream.IsOk() || !encoder.SaveFile(&image, stream, false) || !stream.Close()) {
 					g_gui.PopupDialog(&preview, "Export failed", "Could not write " + filename, wxOK | wxICON_ERROR);
 					return;
 				}
 			}
 		}
-		g_gui.SetStatusText("World plan diagnostics exported to " + prefix.GetFullPath());
+		inspection->SetLabel("Saved " + base + "_editable-recipe.json");
+		g_gui.SetStatusText(inspection->GetLabel());
 	});
 	apply->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
 		bool applied = false;

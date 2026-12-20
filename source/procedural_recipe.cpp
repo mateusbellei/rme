@@ -7,6 +7,7 @@
 #include "procedural_recipe.h"
 #include "json.h"
 #include "procedural_json.h"
+#include "world_inputs.h"
 
 #include <fstream>
 #include <filesystem>
@@ -94,10 +95,15 @@ namespace {
 	}
 }
 
-bool ProceduralRecipe::Save(const wxString& path, const GenerationSpec& spec, wxString& error, PathMode paths) {
+static bool StageRecipe(const wxString& path, const GenerationSpec& spec, wxString& error, ProceduralRecipe::PathMode paths, wxTempFile& output) {
+	using ProceduralRecipe::PathMode;
 	error.clear();
-	if (path.find(wxUniChar(0)) != wxString::npos) {
-		error = "Recipe filename contains an embedded NUL.";
+	if (path.empty() || path.find(wxUniChar(0)) != wxString::npos) {
+		error = "Choose a nonempty recipe filename without embedded NUL.";
+		return false;
+	}
+	if (!spec.world.natureMask.empty() && spec.world.natureMaskPath.empty()) {
+		error = "Save the painted nature mask with the local recipe. Saving without its PNG would target the entire world.";
 		return false;
 	}
 	wxFileName recipe(path);
@@ -230,12 +236,73 @@ bool ProceduralRecipe::Save(const wxString& path, const GenerationSpec& spec, wx
 		return false;
 	}
 	// wxTempFile preserves an existing recipe until the complete replacement is written.
-	wxTempFile output(path);
-	if (!output.IsOpened() || !output.Write(contents.data(), contents.size()) || !output.Commit()) {
+	if (!output.Open(path) || !output.Write(contents.data(), contents.size()) || !output.Flush()) {
 		error = "Could not finish writing recipe: " + path;
 		return false;
 	}
 	return true;
+}
+
+bool ProceduralRecipe::Save(const wxString& path, const GenerationSpec& spec, wxString& error, PathMode paths) {
+	wxTempFile output;
+	if (!StageRecipe(path, spec, error, paths, output)) return false;
+	if (!output.Commit()) {
+		error = "Could not finish writing recipe: " + path;
+		return false;
+	}
+	return true;
+}
+
+bool ProceduralRecipe::SaveLocalNature(const wxString& path, const wxString& maskPath, const GenerationSpec& resolved, const WorldGen::Plan& plan, wxString& error) {
+	const auto& region = resolved.region;
+	if (resolved.source != GenerationSource::WorldPlan || resolved.seed != plan.settings.seed ||
+		region.width != plan.settings.width || region.height != plan.settings.height ||
+		resolved.world.natureMask.empty() || !plan.FindLayer(resolved.world.natureFloor)) {
+		error = "Rebuild the world preview and select a nature mask on an available floor before exporting.";
+		return false;
+	}
+	if (maskPath.empty() || maskPath.find(wxUniChar(0)) != wxString::npos || path.empty() ||
+		path.find(wxUniChar(0)) != wxString::npos || wxFileName(path).SameAs(wxFileName(maskPath))) {
+		error = "Choose distinct output filenames for the local recipe and its mask PNG.";
+		return false;
+	}
+	for (const wxString* input : { &resolved.world.heightmapPath, &resolved.world.biomeHintsPath, &resolved.world.landMaskPath,
+			&resolved.world.catalogPath, &resolved.world.objectProfilePath, &resolved.imageMask.legendPath, &resolved.imageMask.imagePath }) {
+		if (!input->empty() && (wxFileName(*input).SameAs(wxFileName(maskPath)) || wxFileName(*input).SameAs(wxFileName(path)))) {
+			error = "Choose a different local export name to preserve the original input: " + *input;
+			return false;
+		}
+	}
+	// Keep the exact original inputs. Reimporting the rendered surface as an
+	// 8-bit heightmap can move roads and reserved tiles under the painted mask.
+	auto local = resolved;
+	local.world.settings = plan.settings;
+	local.world.natureMaskPath = maskPath;
+	local.useSelection = false; // A different selection must not move this mask.
+	wxTempFile recipe;
+	if (!StageRecipe(path, local, error, PathMode::RelativeToRecipe, recipe)) return false;
+	if (!WorldGen::ExportNatureMask(maskPath, region.width, region.height, local.world.natureMask, error)) return false;
+	if (!recipe.Commit()) {
+		error = "Nature mask saved, but the recipe could not be replaced: " + path;
+		return false;
+	}
+	return true;
+}
+
+bool ProceduralRecipe::ExportEditableWorld(const wxString& path, const wxString& prefix, const GenerationSpec& resolved, const WorldGen::Plan& plan, wxString& error) {
+	if (prefix.empty() || prefix.find(wxUniChar(0)) != wxString::npos) {
+		error = "Choose a nonempty editable-input filename prefix without NUL.";
+		return false;
+	}
+	if (!resolved.world.natureMask.empty() || !resolved.world.natureMaskPath.empty()) {
+		return SaveLocalNature(path, prefix + "_nature.png", resolved, plan, error);
+	}
+	auto editable = resolved;
+	editable.world.settings = plan.settings;
+	wxString natureTemplate;
+	if (!WorldGen::ExportGeographyInputs(plan, prefix, editable.world.heightmapPath, editable.world.biomeHintsPath,
+			error, &editable.world.landMaskPath, &natureTemplate)) return false;
+	return Save(path, editable, error, PathMode::RelativeToRecipe);
 }
 
 bool ProceduralRecipe::Load(const wxString& path, GenerationSpec& result, wxString& error) {

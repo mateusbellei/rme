@@ -431,6 +431,90 @@ static void TestEditableInputs() {
 }
 
 
+static void TestLocalNatureRecipe() {
+	const auto root = std::filesystem::temp_directory_path() / ("rme-local-mask-" + std::to_string(wxGetProcessId()));
+	const auto assets = root / "assets";
+	std::filesystem::create_directories(assets);
+	auto wxPath = [](const std::filesystem::path& path) {
+		const auto utf8 = path.u8string();
+		return wxString::FromUTF8(std::string(utf8.begin(), utf8.end()));
+	};
+	const auto prefix = wxPath(root / std::filesystem::path(u8"edi\u00e7\u00e3o"));
+	const auto output = prefix + "_editable-recipe.json";
+	const auto mask = prefix + "_nature.png";
+	GenerationSpec spec;
+	spec.source = GenerationSource::WorldPlan;
+	spec.useSelection = true;
+	spec.region.originX = 42;
+	spec.region.originY = 98;
+	auto& settings = spec.world.settings;
+	settings.width = spec.region.width = 64;
+	settings.height = spec.region.height = 48;
+	settings.seed = spec.seed = 0xFFFFFFFFu;
+	settings.settlementCount = settings.buildingsPerSettlement = settings.riverCount = 0;
+	settings.caveDepth = 1;
+	WorldGen::Plan plan;
+	std::string problem;
+	Check(WorldGen::Build(settings, plan, problem), "Local mask fixture must build with a cave layer");
+	wxString error;
+	GenerationSpec loaded;
+	Check(ProceduralRecipe::ExportEditableWorld(output, prefix, spec, plan, error) && ProceduralRecipe::Load(output, loaded, error),
+		"World export must still provide an editable recipe without a painted mask");
+	Check(loaded.world.natureMaskPath.empty() && loaded.world.protectExisting && loaded.world.heightmapPath == prefix + "_heightmap.png",
+		"A new world's blank mask template must remain unbound");
+
+	spec.world.heightmapPath = wxPath(assets / "height.png");
+	spec.world.biomeHintsPath = wxPath(assets / "biomes.png");
+	spec.world.landMaskPath = wxPath(assets / "shape.png");
+	spec.world.natureFloor = 1;
+	spec.world.objectSeed = 701u;
+	spec.world.protectExisting = false;
+	spec.world.natureMask.assign(size_t(settings.width) * settings.height, 0);
+	spec.world.natureMask[17] = spec.world.natureMask.back() = 1;
+	Check(!ProceduralRecipe::Save(output, spec, error) && !error.empty() && ProceduralRecipe::Load(output, loaded, error) && loaded.world.protectExisting,
+		"Ordinary saving must reject a volatile mask before replacing the old recipe");
+	Check(ProceduralRecipe::ExportEditableWorld(output, prefix, spec, plan, error) && ProceduralRecipe::Load(output, loaded, error),
+		"A painted local scope must survive editable export and reload");
+	Check(loaded.world.natureMaskPath == mask && loaded.world.natureFloor == 1 && loaded.seed == spec.seed &&
+		loaded.world.objectSeed == spec.world.objectSeed && !loaded.world.protectExisting &&
+		!loaded.useSelection && loaded.region.originX == 42 && loaded.region.originY == 98 &&
+		loaded.region.width == 64 && loaded.region.height == 48 && loaded.region.z == spec.region.z,
+		"The local snapshot must freeze its original bounds, floor, protection and seeds");
+	Check(loaded.world.heightmapPath == spec.world.heightmapPath && loaded.world.biomeHintsPath == spec.world.biomeHintsPath &&
+		loaded.world.landMaskPath == spec.world.landMaskPath, "Local replay must not switch to rasterized plan outputs");
+	wxImage image;
+	std::vector<uint8_t> decoded;
+	auto checkMask = [&]() {
+		Check(WorldGen::LoadWorldPNG(mask, image, error) && WorldGen::DecodeNatureMask(image, settings.width, settings.height, decoded, error) &&
+			decoded == spec.world.natureMask, "Every painted and preserved pixel must survive export");
+	};
+	checkMask();
+	auto bad = spec;
+	bad.world.natureMask.pop_back();
+	Check(!ProceduralRecipe::SaveLocalNature(output, mask, bad, plan, error), "A wrong-sized local mask must not replace the PNG");
+	bad.world.natureMask.clear();
+	bad.world.natureMaskPath = mask;
+	Check(!ProceduralRecipe::ExportEditableWorld(output, prefix, bad, plan, error), "An unresolved mask must never fall back to whole-world export");
+	bad = spec;
+	bad.world.natureFloor = 5;
+	Check(!ProceduralRecipe::SaveLocalNature(output, mask, bad, plan, error), "A missing local floor must be rejected");
+	bad = spec;
+	bad.world.heightmapPath = mask;
+	Check(!ProceduralRecipe::SaveLocalNature(output, mask, bad, plan, error), "The local mask must not overwrite an original geography input");
+	checkMask();
+	spec.world.natureMaskPath = wxPath(assets / "old-mask.png");
+	spec.world.protectExisting = true;
+	spec.world.natureMask[100] = 1;
+	Check(ProceduralRecipe::SaveLocalNature(output, mask, spec, plan, error) && ProceduralRecipe::Load(output, loaded, error) &&
+		loaded.world.protectExisting && loaded.world.natureMaskPath == mask, "Save local recipe must snapshot a loaded mask and preserve protection");
+	checkMask();
+	for (const auto& file : { output, mask, prefix + "_heightmap.png", prefix + "_biomes.png", prefix + "_land.png" }) {
+		std::filesystem::remove(std::filesystem::u8path(nstr(file)));
+	}
+	std::filesystem::remove(assets);
+	std::filesystem::remove(root);
+}
+
 static void TestNatureMask() {
 	wxImage image(32,32);image.SetRGB(wxRect(0,0,32,32),0,0,0);image.InitAlpha();
 	image.SetRGB(4,5,255,255,255);image.SetRGB(6,7,255,255,255);image.SetAlpha(6,7,0);
@@ -446,6 +530,7 @@ static void TestNatureMask() {
 int main() {
 	try {
 		TestNatureMask();
+		TestLocalNatureRecipe();
 		TestDiagnostics();
 		TestWorldInputs();
 		TestEditableInputs();

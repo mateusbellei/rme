@@ -730,8 +730,85 @@ static void TestComposedPlaces() {
 	Check(crossing && Fingerprint(plan)!=Fingerprint(replay),"Pass option must create actual road tiles through a blocking ridge");
 }
 
+static void TestSeparatedRoadNetworks() {
+	Settings s;
+	s.width = s.height = 128;
+	s.riverCount = s.buildingsPerSettlement = 0;
+	s.settlementCount = 3;
+	s.settlementAnchors = {{30, 20}, {64, 60}, {30, 98}};
+	GeographyInput input;
+	input.elevation.assign(128 * 128, 6000);
+	input.biomes.assign(128 * 128, Terrain::Grass);
+	for (int y = 0; y < 128; ++y)
+		for (int x = 44; x <= 50; ++x) input.biomes[y * 128 + x] = Terrain::Mountain;
+	Plan plan;
+	std::string error;
+	Check(Build(s, plan, error, nullptr, &input) && Validate(plan).valid, "Split valley must build");
+	const auto report = Validate(plan);
+	Check(report.settlementRoadNetworks == 2 && report.largestRoadNetworkTowns == 2 && report.settlementBiomes == 1, "Only linked plazas belong to the same network");
+	Plan cut = plan;
+	for (int x = 0; x < 44; ++x) cut.FindLayer(0)->cells[60 * 128 + x] = Cell{Terrain::Grass};
+	Check(Validate(cut).settlementRoadNetworks == 3, "Walkable grass must not hide a missing road");
+	const auto& cells = plan.FindLayer(0)->cells;
+	for (int y = 23; y < 96; ++y)
+		Check(cells[y * 128 + 30].terrain == Terrain::Road, "A nearer unreachable town must not strand the other two plazas");
+	for (int y = 0; y < 128; ++y)
+		Check(cells[y * 128 + 47].terrain != Terrain::Road, "Roads cannot cut a disabled mountain pass");
+}
+
+static void TestIslandRoadMatrix() {
+	Settings s;
+	s.width = s.height = 160;
+	s.settlementCount = 4;
+	s.settlementAnchors = {{55, 32}, {105, 32}, {105, 128}, {55, 128}};
+	s.buildingsPerSettlement = 3;
+	s.riverCount = 0;
+	s.buildingLevels = 2;
+	GeographyInput input;
+	input.elevation.assign(160 * 160, 6000);
+	input.biomes.assign(160 * 160, Terrain::Grass);
+	for (int y = 0; y < 160; ++y) {
+		for (int x = 75; x <= 85; ++x) input.elevation[y * 160 + x] = 1000;
+		for (int x = 86; x < 160; ++x) input.biomes[y * 160 + x] = Terrain::Desert;
+	}
+	for (unsigned seed = 0; seed < 12; ++seed) {
+		s.seed = seed;
+		s.streetVariation = seed * 5;
+		s.roadWidth = 1 + seed % 4;
+		s.settlementLayout = seed % 2 ? SettlementLayout::Blocks : SettlementLayout::Organic;
+		std::rotate(s.settlementAnchors.begin(), s.settlementAnchors.begin() + 1, s.settlementAnchors.end());
+		Plan plan, replay;
+		std::string error;
+		Check(Build(s, plan, error, nullptr, &input), "Two-island matrix must build");
+		const auto report = Validate(plan);
+		Check(report.valid && report.settlementBiomes == 2 && report.settlementRoadNetworks == 2 && report.largestRoadNetworkTowns == 2, "Each inhabited island needs one paired road network");
+		Check(plan.buildings.size() == 12 && plan.links.size() == 12, "All modular buildings retain upstairs access");
+		for (int y = 0; y < 160; ++y) Check(IsWater(plan.FindLayer(0)->cells[y * 160 + 80].terrain), "Keep the sea channel intact");
+		Check(Build(s, replay, error, nullptr, &input) && Fingerprint(plan) == Fingerprint(replay), "Island plans replay exactly");
+	}
+}
+
+static void TestRegionalSites() {
+	Settings s;
+	s.seed = 42;
+	s.buildingsPerSettlement = 6;
+	s.buildingLevels = s.caveDepth = 2;
+	s.biomeDetail = 70;
+	s.diverseSettlements = s.terrainAwareLots = true;
+	Plan plan;
+	std::string error;
+	Check(Build(s, plan, error), "Regional continent must build");
+	const auto report = Validate(plan);
+	Check(report.valid && report.settlementBiomes == 3 && report.largestRoadNetworkTowns == 3,
+		"Regional sites must preserve different habitats and road access");
+	Check(plan.buildings.size() == 18, "Dry catchments should accommodate six modular buildings per town on seed 42");
+}
+
 int main() {
 	try {
+		TestSeparatedRoadNetworks();
+		TestIslandRoadMatrix();
+		TestRegionalSites();
 		TestComposedPlaces();
 		TestRoofsStairsAndHighlands();
 		TestRegionalArchitecture();

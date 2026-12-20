@@ -26,8 +26,13 @@ int main(int argc, char** argv) {
 	try {
 		const std::string prefix = argc > 1 ? argv[1] : "world";
 		WorldGen::Settings settings;
-		if (argc > 8) {
-			throw std::runtime_error("Usage: rme_world_plan [prefix] [uint32 seed] [size] [organic|blocks] [buildings] [smooth|ridges] [biome detail 0-100]");
+		if (argc > 9 || (argc == 2 && std::string(argv[1]) == "--help")) {
+			const char* usage = "Usage: rme_world_plan [prefix] [uint32 seed] [size] [organic|blocks] [buildings] [smooth|ridges] [biome detail 0-100] [default|terrain|diverse|regional]";
+			if (argc == 2) {
+				std::cout << usage << '\n';
+				return 0;
+			}
+			throw std::runtime_error(usage);
 		}
 		if (argc > 2) {
 			settings.seed = Number<uint32_t>(argv[2]);
@@ -52,6 +57,13 @@ int main(int argc, char** argv) {
 		}
 		if (argc > 7) {
 			settings.biomeDetail = Number<int>(argv[7]);
+		}
+		if (argc > 8) {
+			const std::string policy = argv[8];
+			if (policy != "default" && policy != "terrain" && policy != "diverse" && policy != "regional")
+				throw std::runtime_error("Unknown settlement policy");
+			settings.terrainAwareLots = policy == "terrain" || policy == "regional";
+			settings.diverseSettlements = policy == "diverse" || policy == "regional";
 		}
 		settings.caveDepth = 2;
 		settings.buildingLevels = 2;

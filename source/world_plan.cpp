@@ -528,7 +528,10 @@ namespace WorldGen {
 			const int margin = std::max(8, std::min(s.width, s.height) / 14);
 			std::vector<int> dryArea;
 			int cityRadius = 0;
-			if (s.settlementLayout == SettlementLayout::Blocks && s.buildingsPerSettlement > 0) {
+			// Organic lots previously considered terrain only after the plaza was fixed.
+			// Rank automatic sites by the same local dry-area budget as blocks.
+			if ((s.settlementLayout == SettlementLayout::Blocks || s.terrainAwareLots) &&
+				s.buildingsPerSettlement > 0 && s.settlementAnchors.empty()) {
 				int largest = 5, across = 1;
 				for (const auto& b : plan.catalog) {
 					largest = std::max(largest, std::max(int(b.rows.size()), int(b.rows.front().size())));
@@ -626,17 +629,20 @@ namespace WorldGen {
 					plan.settlements.push_back(town);
 				}
 			}
-			// A minimum-distance tree avoids redundant roads and connects every reachable town.
+			// Grow one tree per routable region. A failed A* exhausts the region,
+			// so its visited set also tells us which other plazas can be reached.
 			std::vector<bool> joined(plan.settlements.size(), false);
+			std::vector<bool> reachable(joined.size(), true);
+			int regionStart = 0;
 			if (!joined.empty()) {
 				joined[0] = true;
 			}
-			for (size_t pass = 1; pass < joined.size(); ++pass) {
+			for (size_t count = 1; count < joined.size();) {
 				int bestA = -1, bestB = -1, best = std::numeric_limits<int>::max();
 				for (int a = 0; a < int(joined.size()); ++a) {
-					if (joined[a]) {
+					if (joined[a] && reachable[a]) {
 						for (int b = 0; b < int(joined.size()); ++b) {
-							if (!joined[b]) {
+							if (!joined[b] && reachable[b]) {
 								const auto p = plan.settlements[a].center, q = plan.settlements[b].center;
 								const int distance = std::abs(p.x - q.x) + std::abs(p.y - q.y);
 								if (distance < best) {
@@ -649,12 +655,22 @@ namespace WorldGen {
 					}
 				}
 				if (bestB < 0) {
-					break;
+					while (joined[regionStart]) ++regionStart;
+					for (size_t i = 0; i < joined.size(); ++i) reachable[i] = !joined[i];
+					joined[regionStart] = true;
+					++count;
+					plan.warnings.push_back("A separate settlement road network is required by water or impassable terrain.");
+					continue;
 				}
 				if (!Road(plan, plan.settlements[bestA].center, plan.settlements[bestB].center, control)) {
-					plan.warnings.push_back("Settlements on separate land components cannot be connected without a sea crossing.");
+					for (size_t i = 0; i < joined.size(); ++i) {
+						const size_t index = plan.Index(plan.settlements[i].center);
+						reachable[i] = control.roadVisited[index] == control.roadSearch;
+					}
+					continue;
 				}
 				joined[bestB] = true;
+				++count;
 			}
 			for (int t = 0; t < int(plan.settlements.size()); ++t) {
 				control.Poll();
@@ -1518,6 +1534,37 @@ namespace WorldGen {
 			fail("Every construction must appear exactly once in its settlement's list.");
 		}
 		if (!report.valid) return report;
+		// Count plaza groups on actual roads, independently of walkable wilderness.
+		if (!plan.settlements.empty()) {
+			std::vector<bool> reached(count, false);
+			std::set<Terrain> habitats;
+			std::vector<Point> frontier;
+			for (const auto& town : plan.settlements) {
+				habitats.insert(town.biome);
+				if (reached[plan.Index(town.center)]) continue;
+				++report.settlementRoadNetworks;
+				frontier.clear();
+				frontier.push_back(town.center);
+				reached[plan.Index(town.center)] = true;
+				int towns = 0;
+				for (size_t i = 0; i < frontier.size(); ++i) {
+					const Point p = frontier[i];
+					if (townCenters.count({p.x, p.y})) ++towns;
+					for (Point d : kDirections) {
+						const Point q{p.x + d.x, p.y + d.y};
+						if (!plan.Contains(q)) continue;
+						const size_t n = plan.Index(q);
+						const Cell& cell = surface->cells[n];
+						if (reached[n] || !IsWalkable(cell)) continue;
+						if (cell.terrain != Terrain::Plaza && cell.terrain != Terrain::Road && cell.terrain != Terrain::Bridge) continue;
+						reached[n] = true;
+						frontier.push_back(q);
+					}
+				}
+				report.largestRoadNetworkTowns = std::max(report.largestRoadNetworkTowns, towns);
+			}
+			report.settlementBiomes = int(habitats.size());
+		}
 		std::vector<int> roots(totalComponents);
 		std::iota(roots.begin(), roots.end(), 0);
 		auto root = [&](int value) { while (roots[value] != value) { roots[value]=roots[roots[value]];value=roots[value]; } return value; };

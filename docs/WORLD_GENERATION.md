@@ -899,3 +899,42 @@ local nature PNG transactions: [WORLD_COMPOSED_PLACES.md](WORLD_COMPOSED_PLACES.
 Use **Analyze / improve existing map...** for conservative additive improvements
 without the original procedural plan. See [WORLD_EXISTING_MAPS.md](WORLD_EXISTING_MAPS.md)
 for interpretation profiles, short path repairs, proposal previews and protections.
+
+## Settlement road networks
+
+The planner grows a minimum-distance tree within each routable region. If a
+search exhausts a region, it uses the visited cells to finish connecting that
+region before starting another. Rivers can be bridged. Oceans and lakes remain
+barriers, and a ridge can be crossed only when mountain passes are enabled.
+Previously a failed route could incorrectly mark a plaza as joined. Seeds
+affected by that bug may generate different roads and building lots.
+
+The editor preview and the diagnostic plan JSON (under `counts`) report
+
+- `settlementRoadNetworks` counts groups of plazas joined by walkable plaza,
+  road or bridge cells using four-way adjacency. A lone plaza counts as one.
+- `largestRoadNetworkTowns` counts towns in the largest such group.
+- `settlementBiomes` counts distinct source biomes at town centers.
+
+All three are zero without towns. Walking across grass, taking a cave shortcut
+or using a teleport does not join road networks. These metrics describe planned
+terrain before client decoration. They complement the editor's physical
+navigation checks and do not predict server movement.
+
+### Regional organic sites
+
+Enable `terrainAwareLots` for organic layouts to include nearby dry, buildable
+terrain when scoring automatic plaza candidates. The neighborhood scales with
+the requested building count, largest blueprint and road width. Manual anchors
+retain their coordinates. Existing automatic organic recipes with this option
+can move towns and change downstream roads, buildings and decorations.
+Combine with `diverseSettlements` to prefer distinct biomes before repeats.
+See `data/procedural/recipes/example_regional_roads_1098.json` for a complete
+10.98 example. Space for every building is still subject to the actual
+footprint, access route and catalog constraints.
+
+The standalone diagnostic accepts a final policy argument. Use `default`
+for neither option, `terrain` for terrain-aware lots, `diverse` for biome
+diversity or `regional` for both. For example, run
+`rme_world_plan regional-test 42 256 organic 6 smooth 70 regional`.
+Use `--help` to list arguments without generating files.

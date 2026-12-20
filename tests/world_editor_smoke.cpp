@@ -661,11 +661,18 @@ namespace {
 				"Apply should return directly to the editor with the displayed world");
 			editor.actionQueue->undo();
 			Check(MapHash(editor.map) == before && !editor.actionQueue->canUndo(), "Undo UI generation in one step");
+			testProtection = true;
+			ProceduralDialog protectedDialog(nullptr, editor);
+			Check(protectedDialog.LoadRecipe(recipe), "Reload protected recipe");
+			const int cancelled = protectedDialog.ShowModal();
+			Check(failure.empty(), failure);
+			Check(cancelled == wxID_CANCEL && refused && MapHash(editor.map) == before && !editor.actionQueue->canUndo(),
+				"Declining replacement must leave the source and history intact");
 		}
 
 	private:
 		std::string failure;
-		bool applied = false;
+		bool applied = false, testProtection = false, refused = false;
 
 		template<typename T>
 		T* Control(wxDialog* dialog, const wxString& name) {
@@ -675,6 +682,7 @@ namespace {
 		}
 
 		void Dispatch(wxWindow* window, wxEventType type = wxEVT_BUTTON) {
+			Check(window != nullptr, "Missing event target");
 			wxCommandEvent command(type, window->GetId());
 			command.SetEventObject(window);
 			window->GetEventHandler()->ProcessEvent(command);
@@ -682,6 +690,11 @@ namespace {
 
 		void Exercise(wxDialog* dialog) {
 			if (dynamic_cast<ProceduralDialog*>(dialog)) {
+				if (testProtection) {
+					Dispatch(Control<wxButton>(dialog, "Preview world..."));
+					dialog->EndModal(wxID_CANCEL);
+					return;
+				}
 				dialog->SetSize(dialog->GetMinSize());
 				dialog->Layout();
 				auto* preview = Control<wxButton>(dialog, "Preview world...");
@@ -703,7 +716,8 @@ namespace {
 				object->SetValue("4294967295");
 				cave->SetValue("4294967296");
 				Dispatch(dialog->FindWindow(wxID_OK));
-				Check(dialog->IsModal() && object->GetValue() == "4294967295" && cave->IsShownOnScreen(),
+				auto* pages = dynamic_cast<wxNotebook*>(cave->GetGrandParent());
+				Check(dialog->IsModal() && object->GetValue() == "4294967295" && pages && pages->GetCurrentPage() == cave->GetParent(),
 					"Invalid seeds must keep other edits and reveal the offending field");
 				Dispatch(Control<wxButton>(dialog, "Use master seed for both"));
 				Check(cave->IsEmpty() && object->IsEmpty(), "Both seeds should follow the master seed");
@@ -711,6 +725,27 @@ namespace {
 			} else {
 				auto* seed = Control<wxSpinCtrlDouble>(dialog, "Preview seed input");
 				auto* apply = Control<wxButton>(dialog, "Apply displayed world");
+				if (testProtection) {
+					auto* mode = Control<wxChoice>(dialog, "Nature brush");
+					auto* canvas = Control<wxScrolledWindow>(dialog, "World plan canvas");
+					auto* allow = Control<wxCheckBox>(dialog, "Allow local replacement");
+					mode->SetSelection(1);
+					Dispatch(mode, wxEVT_CHOICE);
+					wxMouseEvent stroke(wxEVT_LEFT_DOWN);
+					stroke.SetPosition(wxPoint(canvas->GetClientSize().x / 2, canvas->GetClientSize().y / 2));
+					canvas->GetEventHandler()->ProcessEvent(stroke);
+					wxMouseEvent end(wxEVT_LEFT_UP);
+					canvas->GetEventHandler()->ProcessEvent(end);
+					Check(allow->IsShown() && !allow->GetValue() && !apply->IsEnabled() && !seed->IsEnabled(),
+						"Painting must preserve protection and lock the geographic seed");
+					allow->SetValue(true);
+					Dispatch(allow, wxEVT_CHECKBOX);
+					Check(apply->IsEnabled(), "Explicit permission enables a nonempty local mask");
+					Dispatch(apply);
+					Check(refused && dialog->IsModal(), "No must keep the preview open");
+					dialog->EndModal(wxID_CANCEL);
+					return;
+				}
 				auto* exportPlan = Control<wxButton>(dialog, "Export plan / editable PNGs...");
 				auto* rebuild = Control<wxButton>(dialog, "Preview seed");
 				Check(apply->IsEnabled() && exportPlan->IsEnabled(), "Fresh preview is actionable");
@@ -733,6 +768,10 @@ namespace {
 
 		int Enter(wxDialog* dialog) override {
 			if (dynamic_cast<wxMessageDialog*>(dialog)) {
+				if (testProtection && dialog->GetTitle() == "Confirm replacement") {
+					refused = true;
+					return wxID_NO;
+				}
 				failure = "Unexpected message during UI regression: " + nstr(dialog->GetTitle());
 				return wxID_CANCEL;
 			}
@@ -741,7 +780,7 @@ namespace {
 			dialog->CallAfter([this, dialog]() {
 				try { Exercise(dialog); }
 				catch (const std::exception& ex) { failure = ex.what(); }
-				if (dialog->IsModal() && dialog->GetReturnCode() != wxID_OK) {
+				if (dialog->IsModal() && (!failure.empty() || dialog->GetReturnCode() != (testProtection ? wxID_CANCEL : wxID_OK))) {
 					if (failure.empty()) failure = "Dialog did not finish: " + nstr(dialog->GetTitle());
 					dialog->EndModal(wxID_CANCEL);
 				}

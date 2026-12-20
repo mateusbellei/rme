@@ -1251,6 +1251,7 @@ namespace WorldEditor {
 		}
 		// No editor tile changed during preparation. One action owns each replacement
 		// exactly once, so generation, borders, walls and travel undo together.
+		Position focus = PositionFor(resolved, { resolved.region.width / 2, resolved.region.height / 2 }, 0);
 		std::unique_ptr<BatchAction> batch(editor.actionQueue->createBatch(ACTION_DRAW));
 		std::unique_ptr<Action> action(editor.actionQueue->createAction(batch.get()));
 		for (const auto& layer : plan.layers) {
@@ -1261,6 +1262,7 @@ namespace WorldEditor {
 					}
 					const auto pos = PositionFor(resolved, { x, y }, layer.offsetZ);
 					if (!SelectedNature(resolved,plan,x,y,layer.offsetZ)) continue;
+					if (!result.changedTiles && !resolved.world.natureMask.empty()) focus = pos;
 					Tile* tile = scratch.swapTile(pos, nullptr);
 					tile->setLocation(editor.map.createTileL(pos));
 					action->addChange(newd Change(tile));
@@ -1276,7 +1278,7 @@ namespace WorldEditor {
 			*stats = result;
 		}
 		if (g_gui.GetCurrentEditor() == &editor) {
-			g_gui.SetScreenCenterPosition(PositionFor(resolved, { resolved.region.width / 2, resolved.region.height / 2 }, 0));
+			g_gui.SetScreenCenterPosition(focus);
 		}
 		g_gui.RefreshView();
 		wxString status = wxString::Format("World generated: %u tiles, %u doodads, %u furniture (%u optional placements skipped).", unsigned(result.changedTiles), unsigned(result.doodads), unsigned(result.furniture), unsigned(result.skippedDoodads + result.skippedFurniture));

@@ -27,7 +27,9 @@ Tracking: https://github.com/mateusbellei/rme/issues/5
    previous map. Save the result as OTBM normally.
 
 For an existing complete world, **Paint nature replacement** limits changes
-to eligible cells on one floor. Dimmed tiles stay intact. Both **Save mask +
+to eligible cells on one floor. Dimmed tiles stay intact. Painting keeps the
+current protection setting. Check **Allow local replacement** to enable Apply
+for a protected mask, then confirm the target. Both **Save mask +
 recipe…** and **Export plan / editable PNGs…** save the painted PNG and a
 relative recipe tied to that region and floor. Keep the original geography
 inputs in place. Exporting a local edit reuses them to keep roads and buildings

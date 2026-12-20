@@ -1212,6 +1212,8 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 			if (!path->empty()) inputs.Add(*path);
 		}
 		if (resolved.world.catalogPath.empty()) inputs.Add(g_gui.GetProceduralDataDirectory() + "buildings.json");
+		if (resolved.imageMask.legendPath.empty()) inputs.Add(g_gui.GetProceduralDataDirectory() + "world_legend.json");
+		if (!worldSettings.natureMaskPath.empty()) inputs.Add(worldSettings.natureMaskPath);
 		if (activeRecipe) inputs.Add(recipeFiles[activeRecipe - 1]);
 		size_t existing = 0;
 		wxString example;

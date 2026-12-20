@@ -1526,9 +1526,11 @@ namespace WorldGen {
 			ClassifyBiomes(plan, control);
 			if (input && !input->biomes.empty()) {
 				auto& cells = plan.layers.front().cells;
+				plan.appliedBiomeHints.assign(cells.size(), Terrain::Void);
 				for (size_t i = 0; i < cells.size(); ++i) {
 					if (input->biomes[i] != Terrain::Void && !IsWater(cells[i].terrain)) {
 						cells[i].terrain = input->biomes[i];
+						plan.appliedBiomeHints[i] = input->biomes[i];
 					}
 				}
 			}

@@ -315,9 +315,11 @@ protected by the new-directory requirement.
 
 The heightmap uses nearest 8-bit grayscale (at most 20 units of quantization
 error on the normalized 0..10000 elevation scale). Biome hints retain the six
-natural categories exactly; water, roads and construction cells become fully
-transparent so the next run can plan those features normally. Do not paint with
-partial alpha or antialias categorical edges.
+natural categories exactly. Where an authored hint was applied on dry land,
+export keeps it even under roads, plazas and buildings. This lets an anchored
+highland settlement retain its buildable ground when you reopen the editable
+recipe. Water, bridges and infrastructure without an authored hint remain
+transparent. Use a hard-edged brush without partial alpha or antialiasing.
 
 These files are a starting point for authoring, not an exact replay: quantized
 elevation, transparent infrastructure and recomputed hydrology can change the

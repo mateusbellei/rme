@@ -16,6 +16,11 @@ namespace WorldGen {
 			error = "Cannot encode editable inputs without valid surface dimensions.";
 			return false;
 		}
+		const auto& hints = plan.appliedBiomeHints;
+		if (!hints.empty() && hints.size() != surface->cells.size()) {
+			error = "Biome hint dimensions do not match the surface.";
+			return false;
+		}
 		for (const auto& cell : surface->cells) {
 			if (cell.elevation > 10000 || unsigned(cell.terrain) >= unsigned(Terrain::Void)) {
 				error = "Cannot encode an invalid surface terrain or elevation.";
@@ -34,11 +39,21 @@ namespace WorldGen {
 		}
 		for (int y = 0; y < plan.settings.height; ++y) {
 			for (int x = 0; x < plan.settings.width; ++x) {
-				const auto& cell = surface->cells[size_t(y) * plan.settings.width + x];
+				const size_t index = size_t(y) * plan.settings.width + x;
+				const auto& cell = surface->cells[index];
 				const auto value = static_cast<unsigned char>((uint32_t(cell.elevation) * 255 + 5000) / 10000);
 				elevation.SetRGB(x, y, value, value, value);
-				const bool natural = cell.terrain >= Terrain::Beach && cell.terrain <= Terrain::Mountain;
-				const uint32_t rgb = natural ? TerrainColor(cell.terrain) : 0;
+				// A high plaza may only be buildable because the author painted a
+				// dry biome. Dropping that hint would turn it back into a mountain.
+				const Terrain hint = hints.empty() ? Terrain::Void : hints[index];
+				if (hint != Terrain::Void && (hint < Terrain::Beach || hint > Terrain::Mountain)) {
+					error = "Invalid authored biome in the world plan.";
+					return false;
+				}
+				const bool useHint = hint != Terrain::Void && !IsWater(cell.terrain) && cell.terrain != Terrain::Bridge;
+				const auto terrain = useHint ? hint : cell.terrain;
+				const bool natural = terrain >= Terrain::Beach && terrain <= Terrain::Mountain;
+				const uint32_t rgb = natural ? TerrainColor(terrain) : 0;
 				biomes.SetRGB(x, y, uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb));
 				biomes.SetAlpha(x, y, natural ? 255 : 0);
 			}

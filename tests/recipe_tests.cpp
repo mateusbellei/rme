@@ -444,6 +444,45 @@ static void TestEditableInputs() {
 }
 
 
+static void TestAuthoredPlazaExport() {
+	using namespace WorldGen;
+	WorldGen::Settings settings;
+	settings.width = settings.height = 64;
+	settings.riverCount = settings.buildingsPerSettlement = 0;
+	settings.settlementCount = 1;
+	settings.settlementAnchors = {{32, 32}};
+	GeographyInput source, decoded;
+	source.elevation.assign(64 * 64, 8000);
+	source.biomes.assign(64 * 64, Terrain::Void);
+	for (int y = 28; y <= 36; ++y)
+		for (int x = 28; x <= 36; ++x) source.biomes[y * 64 + x] = Terrain::Forest;
+	source.biomes[0] = Terrain::Forest; // The ocean boundary takes precedence.
+	std::string problem;
+	Plan plan, replay;
+	Check(Build(settings, plan, problem, nullptr, &source) && plan.FindLayer(0)->cells[32 * 64 + 32].terrain == Terrain::Plaza,
+		"The forest hint must support an anchored plaza above the mountain threshold");
+	wxImage height, biomes;
+	wxString error;
+	Check(EncodeGeographyInputs(plan, height, biomes, error) &&
+		DecodeHeightmap(height, 64, 64, decoded, error) && DecodeBiomeHints(biomes, 64, 64, decoded, error),
+		"Reopen the editable highland images");
+	Check(decoded.biomes[0] == Terrain::Void && decoded.biomes[32 * 64 + 32] == Terrain::Forest,
+		"Keep the authored ground beneath the plaza and ignore hints over open water");
+	Check(Build(settings, replay, problem, nullptr, &decoded) && Fingerprint(replay) == Fingerprint(plan),
+		"Rebuilding the highland plaza from editable PNGs must preserve its footprint");
+	auto invalid = plan;
+	invalid.appliedBiomeHints[0] = Terrain::Plaza;
+	Check(!EncodeGeographyInputs(invalid, height, biomes, error), "Reject invalid authored categories");
+	invalid.appliedBiomeHints.pop_back();
+	Check(!EncodeGeographyInputs(invalid, height, biomes, error), "Reject truncated authored categories");
+	const auto fingerprint = Fingerprint(plan);
+	plan.appliedBiomeHints.clear();
+	Check(Fingerprint(plan) == fingerprint && EncodeGeographyInputs(plan, height, biomes, error) &&
+		biomes.GetAlpha(32, 32) == 0, "Without authored hints, infrastructure stays transparent and fingerprints are unchanged");
+	decoded.biomes[32 * 64 + 32] = Terrain::Void;
+	Check(!Build(settings, replay, problem, nullptr, &decoded), "Removing the hint must restore the unbuildable mountain");
+}
+
 static void TestIslandExport() {
 	WorldGen::Settings settings;
 	settings.width = settings.height = 128;
@@ -453,6 +492,7 @@ static void TestIslandExport() {
 	settings.maxBridgeSpan = 9;
 	WorldGen::GeographyInput source, input;
 	source.elevation.assign(128 * 128, 6000);
+	source.biomes.assign(128 * 128, WorldGen::Terrain::Grass);
 	for (int y = 0; y < 128; ++y) for (int x = 60; x <= 68; ++x) source.elevation[y * 128 + x] = 1000;
 	WorldGen::Plan plan;
 	std::string problem;
@@ -468,7 +508,10 @@ static void TestIslandExport() {
 		WorldGen::LoadWorldPNG(biomes, raster, error) && WorldGen::DecodeBiomeHints(raster, 128, 128, input, error),
 		"Replay the exported elevation and biome hints together with the mask");
 	for (const auto& file : { height, biomes, land }) wxRemoveFile(file);
-	for (int y = 0; y < 128; ++y) Check(input.landMask[y * 128 + 64] == 0, "Water under a deck must remain ocean in the land PNG");
+	for (int y = 0; y < 128; ++y) {
+		Check(input.landMask[y * 128 + 64] == 0, "Water under a deck must remain ocean in the land PNG");
+		Check(input.biomes[y * 128 + 64] == WorldGen::Terrain::Void, "A deck must not expose a dry hint over water");
+	}
 	Check(WorldGen::Build(settings, plan, problem, nullptr, &input) && WorldGen::Validate(plan).settlementRoadNetworks == 1,
 		"The bridge is repeatable after export");
 	settings.maxBridgeSpan = 0;
@@ -615,6 +658,7 @@ int main() {
 	try {
 		TestNatureMask();
 		TestLocalNatureRecipe();
+		TestAuthoredPlazaExport();
 		TestIslandExport();
 		TestDiagnostics();
 		TestWorldInputs();

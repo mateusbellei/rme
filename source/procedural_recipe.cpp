@@ -95,6 +95,21 @@ namespace {
 	}
 }
 
+static bool ValidateWorldRecipe(const GenerationSpec& spec, wxString& error) {
+	if (spec.source == GenerationSource::WorldPlan) {
+		auto settings = spec.world.settings;
+		settings.width = spec.region.width;
+		settings.height = spec.region.height;
+		std::string problem;
+		if (spec.world.natureFloor < -4 || spec.world.natureFloor > 8) { error="natureFloor must be a relative floor offset in -4..8."; return false; }
+		if (!WorldGen::ValidateSettings(settings, problem)) {
+			error = wxstr(problem);
+			return false;
+		}
+	}
+	return true;
+}
+
 static bool StageRecipe(const wxString& path, const GenerationSpec& spec, wxString& error, ProceduralRecipe::PathMode paths, wxTempFile& output) {
 	using ProceduralRecipe::PathMode;
 	error.clear();
@@ -102,6 +117,7 @@ static bool StageRecipe(const wxString& path, const GenerationSpec& spec, wxStri
 		error = "Choose a nonempty recipe filename without embedded NUL.";
 		return false;
 	}
+	if (!ValidateWorldRecipe(spec, error)) return false;
 	if (!spec.world.natureMask.empty() && spec.world.natureMaskPath.empty()) {
 		error = "Save the painted nature mask with the local recipe. Saving without its PNG would target the entire world.";
 		return false;
@@ -653,17 +669,7 @@ bool ProceduralRecipe::Load(const wxString& path, GenerationSpec& result, wxStri
 		error = "Recipe contains invalid field types, region or numeric settings.";
 		return false;
 	}
-	if (spec.source == GenerationSource::WorldPlan) {
-		auto settings = spec.world.settings;
-		settings.width = spec.region.width;
-		settings.height = spec.region.height;
-		std::string problem;
-		if (spec.world.natureFloor < -4 || spec.world.natureFloor > 8) { error="natureFloor must be a relative floor offset in -4..8."; return false; }
-		if (!WorldGen::ValidateSettings(settings, problem)) {
-			error = wxstr(problem);
-			return false;
-		}
-	}
+	if (!ValidateWorldRecipe(spec, error)) return false;
 	if (spec.world.wallBrushName.find(wxUniChar(0)) != wxString::npos || spec.world.wallBrushName.utf8_string().size() > 128) {
 		error = "World wall brush must be at most 128 bytes without embedded NUL.";
 		return false;

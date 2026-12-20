@@ -75,6 +75,10 @@ static void TestRecipes() {
 		restored.world.settings.staggeredLots && restored.world.settings.settlementLayout == WorldGen::SettlementLayout::Organic,
 		"Staggered lots must survive recipe export and reload");
 	Check(ProceduralRecipe::Save(file, original, error), "World recipe must save");
+	auto invalidSize = original;
+	invalidSize.region.width = 16;
+	Check(!ProceduralRecipe::Save(file, invalidSize, error) && !error.empty(),
+		"Invalid dimensions must not overwrite a working recipe");
 	GenerationSpec loaded;
 	Check(ProceduralRecipe::Load(file, loaded, error), "World recipe must load");
 	Check(loaded.world.settings.caveChambers==12 && loaded.world.settings.wildernessCaveEntry && loaded.world.settings.mountainPasses && loaded.world.settings.terrainAwareLots && loaded.world.natureMaskPath=="edit.png" && loaded.world.natureFloor==-2,"Place composition and local nature paths round-trip");

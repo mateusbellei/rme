@@ -275,6 +275,7 @@ static bool StageRecipe(const wxString& path, const GenerationSpec& spec, wxStri
 	world["wildernessCaveEntry"] = spec.world.settings.wildernessCaveEntry;
 	world["caveFill"] = json::mValue(spec.world.settings.caveFill);
 	world["roadWidth"] = json::mValue(spec.world.settings.roadWidth);
+	world["maxBridgeSpan"] = spec.world.settings.maxBridgeSpan;
 	world["layout"] = json::mValue(spec.world.settings.settlementLayout == WorldGen::SettlementLayout::Blocks ? "blocks" : "organic");
 	world["protectExisting"] = json::mValue(spec.world.protectExisting);
 	world["connectionItemId"] = json::mValue(spec.world.connectionItemId);
@@ -695,6 +696,7 @@ bool ProceduralRecipe::Load(const wxString& path, GenerationSpec& result, wxStri
 		integer("natureFloor", spec.world.natureFloor);
 		integer("caveFill", spec.world.settings.caveFill);
 		integer("roadWidth", spec.world.settings.roadWidth);
+		integer("maxBridgeSpan", spec.world.settings.maxBridgeSpan);
 		integer("connectionItemId", spec.world.connectionItemId);
 		const auto relief = world.find("relief");
 		if (relief != world.end()) {

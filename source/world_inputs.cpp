@@ -97,7 +97,11 @@ namespace WorldGen {
 			if (!mask.IsOk()) { error = "Could not allocate editable land mask."; return false; }
 			const auto& cells = plan.FindLayer(0)->cells;
 			for (int y = 0; y < plan.settings.height; ++y) for (int x = 0; x < plan.settings.width; ++x) {
-				const auto value = cells[size_t(y) * plan.settings.width + x].terrain == Terrain::Ocean ? 0 : 255;
+				// A bridge is an overlay. Its deck must not become dry land when reimported.
+				const auto& cell = cells[size_t(y) * plan.settings.width + x];
+				const bool ocean = cell.terrain == Terrain::Ocean ||
+					(cell.terrain == Terrain::Bridge && cell.elevation <= plan.settings.seaLevel);
+				const auto value = ocean ? 0 : 255;
 				mask.SetRGB(x, y, value, value, value);
 			}
 			const auto path = prefix + "_land.png";

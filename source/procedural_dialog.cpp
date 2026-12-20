@@ -726,6 +726,9 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
     auto* terrainLots=new wxCheckBox(content,wxID_ANY,"Prefer flat dry sites");terrainLots->SetValue(settings.terrainAwareLots);grid->Add(terrainLots,0,wxEXPAND);
 	auto* streetVariation = spin("Street irregularity %:", 0, 60, settings.streetVariation);
 	auto* road = spin("Road width:", 1, 4, settings.roadWidth);
+	auto* span = spin("Island bridge span (0 = off):", 0, 64, settings.maxBridgeSpan);
+	span->SetName("Island bridge span");
+	span->SetToolTip("Maximum water tiles per footbridge. Connect isolated towns and outdoor stairs where a straight span fits.");
 
 	page("Caves and travel", "Choose underground levels and travel links. Physical stairs need compatible directional items.");
 	grid->Add(new wxStaticText(content, wxID_ANY, "Vertical travel:"), 0, wxALIGN_CENTER_VERTICAL);
@@ -750,20 +753,31 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	auto* wall = new wxTextCtrl(content, wxID_ANY, worldSettings.wallBrushName);
 	grid->Add(wall, 1, wxEXPAND);
 	grid->Add(new wxStaticText(content, wxID_ANY, "Construction catalog (blank = default):"), 0, wxALIGN_CENTER_VERTICAL);
-	// Show the filename even when the directory prefix exceeds the field width.
-	auto showFileName = [](wxTextCtrl* field) {
-		field->SetInsertionPointEnd();
-		field->SetToolTip(field->GetValue());
-		field->Bind(wxEVT_TEXT, [field](wxCommandEvent& event) {
-			field->SetToolTip(field->GetValue());
-			event.Skip();
-		});
+	// A single-line edit scrolls back to its directory prefix on Windows.
+	// Keep its full, editable value and show the filename independently.
+	auto fileField = [content](wxTextCtrl* field) {
+		auto* stack = new wxBoxSizer(wxVERTICAL);
+		auto* name = new wxStaticText(content, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+			wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
+		name->SetMinSize(wxSize(1, name->GetCharHeight() + 3));
+		name->SetName("Filename");
+		auto update = [field, name]() {
+			const auto value = field->GetValue();
+			name->SetLabelText(value.empty() ? wxString("No file selected") : wxFileName(value).GetFullName());
+			field->SetToolTip(value);
+			name->SetToolTip(value);
+		};
+		update();
+		field->Bind(wxEVT_TEXT, [update](wxCommandEvent& event) { update(); event.Skip(); });
+		stack->Add(field, 0, wxEXPAND);
+		stack->Add(name, 0, wxEXPAND | wxTOP, 1);
+		return stack;
 	};
 	auto* catalogRow = new wxBoxSizer(wxHORIZONTAL);
 	auto* catalog = new wxTextCtrl(content, wxID_ANY, worldSettings.catalogPath);
-	showFileName(catalog);
+	catalog->SetName("Construction catalog");
 	auto* browseCatalog = new wxButton(content, wxID_ANY, "Browse...");
-	catalogRow->Add(catalog, 1, wxRIGHT, 4);
+	catalogRow->Add(fileField(catalog), 1, wxRIGHT, 4);
 	catalogRow->Add(browseCatalog, 0);
 	grid->Add(catalogRow, 1, wxEXPAND);
 	browseCatalog->Bind(wxEVT_BUTTON, [content, catalog](wxCommandEvent&) {
@@ -777,9 +791,9 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 		grid->Add(new wxStaticText(content, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
 		auto* row = new wxBoxSizer(wxHORIZONTAL);
 		auto* path = new wxTextCtrl(content, wxID_ANY, initial);
-		showFileName(path);
+		path->SetName(label);
 		auto* browse = new wxButton(content, wxID_ANY, "Browse...");
-		row->Add(path, 1, wxRIGHT, 4);
+		row->Add(fileField(path), 1, wxRIGHT, 4);
 		row->Add(browse, 0);
 		grid->Add(row, 1, wxEXPAND);
 		browse->Bind(wxEVT_BUTTON, [content, path, label, filter](wxCommandEvent&) {
@@ -871,6 +885,7 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	candidate.settings.wildernessCaveEntry = wildEntry->GetValue();
 	candidate.settings.caveFill = fill->GetValue();
 	candidate.settings.roadWidth = road->GetValue();
+	candidate.settings.maxBridgeSpan = span->GetValue();
 	candidate.connectionItemId = travel->GetValue();
 	candidate.wallBrushName = wall->GetValue();
 	candidate.catalogPath = catalog->GetValue();

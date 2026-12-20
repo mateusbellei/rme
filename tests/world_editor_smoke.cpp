@@ -724,6 +724,13 @@ namespace {
 				Dispatch(Control<wxButton>(dialog, "World settings..."));
 				if (failure.empty()) Dispatch(preview);
 			} else if (dialog->GetTitle() == "World settings") {
+				auto* catalog = Control<wxTextCtrl>(dialog, "Construction catalog");
+				Check(wxWindow::FindWindowByLabel("furnished-catalog.json", dialog) != nullptr, "Show catalog basename even when the path is too wide");
+				const auto original = catalog->GetValue();
+				catalog->SetValue("other/path/replacement.json");
+				Check(wxWindow::FindWindowByLabel("replacement.json", dialog) != nullptr, "Update the filename on edit");
+				catalog->SetValue(original);
+				Check(Control<wxSpinCtrl>(dialog, "Island bridge span")->GetValue() == 0, "Legacy recipes keep island bridges disabled");
 				auto* cave = Control<wxTextCtrl>(dialog, "Cave seed");
 				auto* object = Control<wxTextCtrl>(dialog, "Object seed");
 				object->SetValue("4294967295");

@@ -65,7 +65,7 @@ def main():
         for change in ({"version": True}, {"settlements": [[.1,.1],[.11,.1]]},
                        {"zones": [{"shape": "typo", "elevation": 6000}]},
                        {"world": {"buildings": 1000}}, {"doodadDensity": -1},
-                       {"world": {"mountainLevels": 5}}, {"world": {"streetVariation": 61}},
+                       {"world": {"maxBridgeSpan": 65}}, {"world": {"mountainLevels": 5}}, {"world": {"streetVariation": 61}},
                        {"world": {"physicalStairs": 1}}, {"world": {"stairItems": [0]}},
                        {"world": {"stairItems": [0, 0, True, 0, 0]}}):
             invalid.write_text(json.dumps(dict(original, **change)))

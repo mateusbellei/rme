@@ -5,6 +5,7 @@
 #include "world_export.h"
 #include "json.h"
 
+#include <wx/filename.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -54,6 +55,7 @@ static void TestRecipes() {
 	original.world.natureFloor = -2;
 	original.world.settings.caveFill = 40;
 	original.world.settings.roadWidth = 3;
+	original.world.settings.maxBridgeSpan = 38;
 	original.world.settings.settlementLayout = WorldGen::SettlementLayout::Blocks;
 	original.world.connectionItemId = 1387;
 	original.world.wallBrushName = "Stone walls";
@@ -90,7 +92,7 @@ static void TestRecipes() {
 	Check(loaded.world.settings.settlementCount == 4 && loaded.world.settings.buildingsPerSettlement == 5 && loaded.world.settings.buildingLevels == 3, "World settlement settings must round-trip");
 	Check(loaded.world.settings.diverseSettlements, "Settlement habitat preference must round-trip");
 	Check(loaded.world.settings.mountainLevels==3 && loaded.world.settings.streetVariation==37 && loaded.world.settings.physicalStairs && loaded.world.stairItems==original.world.stairItems,"Mountain layers, irregular streets and exact physical stair items must round-trip");
-	Check(loaded.world.settings.caveDepth == 2 && loaded.world.settings.caveFill == 40 && loaded.world.settings.roadWidth == 3, "Caves and road settings must round-trip");
+	Check(loaded.world.settings.caveDepth == 2 && loaded.world.settings.caveFill == 40 && loaded.world.settings.roadWidth == 3 && loaded.world.settings.maxBridgeSpan == 38, "Caves and road settings must round-trip");
 	Check(loaded.world.settings.settlementLayout == WorldGen::SettlementLayout::Blocks, "City street layout must round-trip");
 	Check(loaded.world.settings.caveEntrances == 5, "Surface cave entrance count must round-trip");
 	Check(loaded.world.settings.relief == WorldGen::ReliefStyle::Ridges && loaded.world.settings.biomeDetail == 67, "Relief and local biome variation must round-trip");
@@ -435,6 +437,38 @@ static void TestEditableInputs() {
 }
 
 
+static void TestIslandExport() {
+	WorldGen::Settings settings;
+	settings.width = settings.height = 128;
+	settings.riverCount = settings.buildingsPerSettlement = 0;
+	settings.settlementCount = 2;
+	settings.settlementAnchors = {{32, 64}, {96, 64}};
+	settings.maxBridgeSpan = 9;
+	WorldGen::GeographyInput source, input;
+	source.elevation.assign(128 * 128, 6000);
+	for (int y = 0; y < 128; ++y) for (int x = 60; x <= 68; ++x) source.elevation[y * 128 + x] = 1000;
+	WorldGen::Plan plan;
+	std::string problem;
+	Check(WorldGen::Build(settings, plan, problem, nullptr, &source) && WorldGen::Validate(plan).settlementRoadNetworks == 1,
+		"Plan a single crossing over the ocean strip");
+	const auto prefix = wxFileName(wxFileName::GetTempDir(), "rme-shores-" + std::to_string(wxGetProcessId())).GetFullPath();
+	wxString height, biomes, land, error;
+	wxImage mask;
+	Check(WorldGen::ExportGeographyInputs(plan, prefix, height, biomes, error, &land) &&
+		WorldGen::LoadWorldPNG(land, mask, error) && WorldGen::DecodeLandMask(mask, 128, 128, input, error), "Reopen editable island mask");
+	wxImage raster;
+	Check(WorldGen::LoadWorldPNG(height, raster, error) && WorldGen::DecodeHeightmap(raster, 128, 128, input, error) &&
+		WorldGen::LoadWorldPNG(biomes, raster, error) && WorldGen::DecodeBiomeHints(raster, 128, 128, input, error),
+		"Replay the exported elevation and biome hints together with the mask");
+	for (const auto& file : { height, biomes, land }) wxRemoveFile(file);
+	for (int y = 0; y < 128; ++y) Check(input.landMask[y * 128 + 64] == 0, "Water under a deck must remain ocean in the land PNG");
+	Check(WorldGen::Build(settings, plan, problem, nullptr, &input) && WorldGen::Validate(plan).settlementRoadNetworks == 1,
+		"The bridge is repeatable after export");
+	settings.maxBridgeSpan = 0;
+	Check(WorldGen::Build(settings, plan, problem, nullptr, &input) && WorldGen::Validate(plan).settlementRoadNetworks == 2,
+		"Disabling bridges after PNG export must restore the channel");
+}
+
 static void TestLocalNatureRecipe() {
 	const auto root = std::filesystem::temp_directory_path() / ("rme-local-mask-" + std::to_string(wxGetProcessId()));
 	const auto assets = root / "assets";
@@ -563,6 +597,7 @@ int main() {
 	try {
 		TestNatureMask();
 		TestLocalNatureRecipe();
+		TestIslandExport();
 		TestDiagnostics();
 		TestWorldInputs();
 		TestEditableInputs();

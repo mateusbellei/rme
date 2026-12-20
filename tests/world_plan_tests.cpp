@@ -845,7 +845,61 @@ static void TestIslandRoadMatrix() {
 		Check(plan.buildings.size() == 12 && plan.links.size() == 12, "All modular buildings retain upstairs access");
 		for (int y = 0; y < 160; ++y) Check(IsWater(plan.FindLayer(0)->cells[y * 160 + 80].terrain), "Keep the sea channel intact");
 		Check(Build(s, replay, error, nullptr, &input) && Fingerprint(plan) == Fingerprint(replay), "Island plans replay exactly");
+		auto limited = s;
+		limited.maxBridgeSpan = 10;
+		Check(Build(limited, replay, error, nullptr, &input) && Validate(replay).settlementRoadNetworks == 2 &&
+			std::any_of(replay.warnings.begin(), replay.warnings.end(), [](const auto& w) { return w.find("bridge span") != std::string::npos; }),
+			"Warn when a bridge is too short");
+		for (int y = 0; y < 160; ++y) for (int x = 75; x <= 85; ++x)
+			Check(IsWater(replay.FindLayer(0)->cells[y * 160 + x].terrain), "A short limit must not create a partial bridge");
+		limited.maxBridgeSpan = 11;
+		Check(Build(limited, replay, error, nullptr, &input), "The exact channel width should allow a crossing");
+		const auto linked = Validate(replay);
+		Check(linked.valid && linked.settlementRoadNetworks == 1 && linked.largestRoadNetworkTowns == 4,
+			"A reserved footbridge and its approaches must connect all four plazas");
+		Check(plan.buildings.size() == replay.buildings.size() && plan.links.size() == replay.links.size(),
+			"Crossings must preserve the lots and stair chains");
+		int deck = 0;
+		const auto& surface = replay.FindLayer(0)->cells;
+		for (int y = 0; y < 160; ++y) for (int x = 75; x <= 85; ++x) {
+			const auto& tile = surface[y * 160 + x];
+			if (tile.terrain == Terrain::Bridge) {
+				Check(y > 0 && y < 159 && (tile.flags & Reserved), "Bridge deck is protected and inside the map");
+				++deck;
+			} else Check(IsWater(tile.terrain), "Only bridge tiles may replace water");
+		}
+		Check(deck == 11, "Build just one straight crossing per separated island pair");
+		const auto expected = Fingerprint(replay);
+		Check(Build(limited, replay, error, nullptr, &input) && Fingerprint(replay) == expected, "Bridge replay is deterministic");
+		limited.maxBridgeSpan = 65;
+		Check(!ValidateSettings(limited, error), "Reject excessive spans");
+		limited.maxBridgeSpan = -1;
+		Check(!ValidateSettings(limited, error), "Reject negative spans");
 	}
+}
+
+static void TestCrossingBridges() {
+	Settings s;
+	s.width = s.height = 128;
+	s.settlementCount = 4;
+	s.settlementAnchors = {{64, 24}, {104, 64}, {64, 104}, {24, 64}};
+	s.maxBridgeSpan = 59;
+	s.riverCount = s.buildingsPerSettlement = 0;
+	GeographyInput input;
+	input.elevation.assign(128 * 128, 1000);
+	for (auto p : s.settlementAnchors) {
+		for (int dy = -10; dy <= 10; ++dy) for (int dx = -10; dx <= 10; ++dx)
+			input.elevation[(p.y + dy) * 128 + p.x + dx] = 6000;
+	}
+	Plan plan;
+	std::string error;
+	Check(Build(s, plan, error, nullptr, &input) && Validate(plan).settlementRoadNetworks == 1,
+		"Crossing decks form a single network");
+	Check(std::none_of(plan.warnings.begin(), plan.warnings.end(), [](const auto& w) { return w.find("bridge span") != std::string::npos; }),
+		"No isolation warning for intersecting bridges");
+	Check(!Build(s, plan, error, nullptr, &input, [](const char* stage, int) {
+		return std::string(stage) != "Connecting island shores";
+	}) && plan.layers.empty(), "Cancelling bridge planning discards the incomplete plan");
 }
 
 static void TestRegionalSites() {
@@ -901,6 +955,7 @@ int main() {
 		TestRejectedBlockAccess();
 		TestSeparatedRoadNetworks();
 		TestIslandRoadMatrix();
+		TestCrossingBridges();
 		TestRegionalSites();
 		TestStaggeredLots();
 		TestComposedPlaces();

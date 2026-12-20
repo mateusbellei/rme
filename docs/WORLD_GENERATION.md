@@ -15,12 +15,14 @@ Tracking: https://github.com/mateusbellei/rme/issues/5
    selection. Uncheck the selection to return to the configured region.
 4. Use **World settings… → Seeds → Use master seed for both** to vary caves and
    objects along with the world. Terrain PNGs and fixed town centers remain
-   independent controls. Change them under **PNG & materials** and **Towns & roads**.
+   independent controls. Change them under **PNG and materials** and **Towns and roads**.
 5. Choose **Preview world…**. Select a town for 400% zoom, change floors and
    inspect terrain, climate, building roles or walking distance. Editing the
    seed suspends Apply, painting and export until **Preview seed** succeeds or
    the displayed seed is restored. The preview shows the plan, before client
-   brushes and furniture are rendered.
+   brushes and furniture are rendered. Hover over a building to read its town,
+   blueprint, role, floor and planned furniture count. Applying opens the town
+   on the surface even when you inspect an upper floor.
 6. **Apply displayed world** returns to the map at the chosen town or the region
    center. Existing tiles are protected by default. With protection off, review
    the confirmation before replacing ground or objects. One undo restores the
@@ -34,7 +36,12 @@ recipe…** and **Export plan / editable PNGs…** save the painted PNG and a
 relative recipe tied to that region and floor. Keep the original geography
 inputs in place. Exporting a local edit reuses them to keep roads and buildings
 aligned. A full-world export creates fresh terrain PNGs and a blank nature
-template. Use separate output names to keep earlier exports.
+template. Both exports fix the region and clear `useSelection`. A saved
+mask disables selection and requires a floor that exists in the plan.
+Choose new filenames for exports. The editor checks both commands against
+source paths. If publication of the JSON fails, it attempts to restore the
+previous companion PNGs. Recovery covers reported write errors. Abrupt
+termination and separate diagnostic images are outside this guarantee.
 
 For a complete batch bundle, use the command-line section below. The large
 1024×1024 example requires an explicit larger tile budget and is intended for
@@ -865,7 +872,7 @@ mask; rivers/lakes may still carve white land. This lets an outline remain fixed
 while changing the master seed to vary relief, climate, towns and caves. The
 mask controls the coastline, not a pixel-perfect final terrain category.
 
-Preview **Export plan / editable PNGs�** and batch `--editable-inputs` now include
+Preview **Export plan / editable PNGs…** and batch `--editable-inputs` now include
 `*_land.png`, alongside heightmap, biome hints and a linked editable recipe.
 Paint black/white with a hard-edged pencil; disable antialiasing. Transparent
 areas resume procedural generation. Open the exported editable recipe after
@@ -925,9 +932,18 @@ for interpretation profiles, short path repairs, proposal previews and protectio
 The planner grows a minimum-distance tree within each routable region. If a
 search exhausts a region, it uses the visited cells to finish connecting that
 region before starting another. Rivers can be bridged. Oceans and lakes remain
-barriers, and a ridge can be crossed only when mountain passes are enabled.
+barriers by default. Ridge crossings require mountain passes.
 Previously a failed route could incorrectly mark a plaza as joined. Seeds
 affected by that bug may generate different roads and building lots.
+
+For isolated settlements, open **World settings → Towns and roads** and set
+**Island bridge span** (`world.maxBridgeSpan`). Zero preserves the original
+layout. Values from 1 through 64 limit the number of water tiles in each new
+one-tile-wide footbridge. River crossings on existing roads are independent.
+The planner first places buildings and stairs. It then looks for short, straight
+crossings between areas with plazas or surface landings. It can leave regions
+separate when no crossing fits. Inspect both the warning and the road counts.
+The editable land PNG preserves ocean beneath these decks.
 
 The editor preview and the diagnostic plan JSON (under `counts`) report
 

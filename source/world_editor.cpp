@@ -1401,6 +1401,10 @@ namespace WorldEditor {
 		const auto report = WorldGen::Validate(plan);
 		if (plannedTiles) *plannedTiles = report.plannedTiles;
 		wxString text = wxString::Format("Seed %u | Algorithm %u | Plan %llu\n%d x %d | %u settlements | %u buildings | %u floors | %u planned vertical connections\nLand: %u tiles | Water: %u tiles | Roads/bridges: %u tiles\nYellow: travel endpoints; magenta: entrances; cyan: furniture anchors; brown: roofs; dark gray: walls. Actual furniture placement is validated against client brushes.", unsigned(plan.settings.seed), unsigned(WorldGen::AlgorithmVersion), static_cast<unsigned long long>(WorldGen::Fingerprint(plan)), plan.settings.width, plan.settings.height, unsigned(plan.settlements.size()), unsigned(plan.buildings.size()), unsigned(plan.layers.size()), unsigned(plan.links.size()), unsigned(report.landTiles), unsigned(report.waterTiles), unsigned(report.roadTiles));
+		if (report.settlementRoadNetworks > 1) {
+			text = wxString::Format("Separate roads (%d networks). Largest joins %d of %u towns. Check Towns and roads for island bridges.\n",
+				report.settlementRoadNetworks, report.largestRoadNetworkTowns, unsigned(plan.settlements.size())) + text;
+		}
 		text += wxString::Format("\nSettlement biomes: %d | Road networks: %d | Largest network: %d towns", report.settlementBiomes, report.settlementRoadNetworks, report.largestRoadNetworkTowns);
 		text << wxString::Format("\nPlanned tiles (all floors): %llu | Editor budget: %llu.", static_cast<unsigned long long>(report.plannedTiles), static_cast<unsigned long long>(DefaultTileBudget));
 		if (report.plannedTiles > DefaultTileBudget) {

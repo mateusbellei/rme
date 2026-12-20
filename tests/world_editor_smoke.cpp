@@ -5,6 +5,7 @@
 #include "world_decoration.h"
 #include "procedural_recipe.h"
 #include "procedural_dialog.h"
+#include <wx/filename.h>
 #include <wx/modalhook.h>
 #include <wx/notebook.h>
 #include "procedural_common.h"

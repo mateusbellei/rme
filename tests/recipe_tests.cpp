@@ -504,6 +504,17 @@ static void TestLocalNatureRecipe() {
 		"A full export must not replace its own geography inputs");
 	Check(!ProceduralRecipe::ExportEditableWorld(mask, prefix, spec, plan, error),
 		"The recipe and its blank nature template need distinct destinations");
+	const auto directory = wxPath(assets);
+	for (const auto* name : { "world_legend.json", "buildings.json", "biome_doodads.json", "default_legend.json", "ice_legend.json", "sidecar.json" }) {
+		Check(!ProceduralRecipe::CheckEditorOutput(wxPath(assets / name), directory, spec, {}, {}, error) && !error.empty(),
+			"Editor defaults must be protected even with blank input paths");
+	}
+	Check(ProceduralRecipe::CheckEditorOutput(wxPath(root / "buildings.json"), directory, spec, {}, {}, error),
+		"An unrelated directory may use the same filename");
+	Check(ProceduralRecipe::CheckEditorOutput(output, directory, spec, {}, {}, error) &&
+		!ProceduralRecipe::CheckEditorOutput(output, directory, spec, output, mask, error) &&
+		!ProceduralRecipe::CheckEditorOutput(mask, directory, spec, output, mask, error),
+		"Save may update a recipe, but preview exports must preserve it and the original mask");
 	auto collisions = spec;
 	collisions.world.catalogPath = output;
 	Check(!ProceduralRecipe::Save(output, collisions, error), "Saving a recipe must not replace a source catalog");

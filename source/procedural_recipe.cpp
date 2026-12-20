@@ -111,12 +111,13 @@ static bool ValidateWorldRecipe(const GenerationSpec& spec, wxString& error) {
 	return true;
 }
 
+static bool SameExportFile(const wxString& first, const wxString& second) {
+	std::error_code ec;
+	return wxFileName(first).SameAs(wxFileName(second)) ||
+		std::filesystem::equivalent(std::filesystem::u8path(nstr(first)), std::filesystem::u8path(nstr(second)), ec);
+}
+
 static bool CheckExportPaths(const GenerationSpec& spec, const wxString& path, std::vector<wxString> outputs, wxString& error) {
-	auto sameFile = [](const wxString& first, const wxString& second) {
-		std::error_code ec;
-		return wxFileName(first).SameAs(wxFileName(second)) ||
-			std::filesystem::equivalent(std::filesystem::u8path(nstr(first)), std::filesystem::u8path(nstr(second)), ec);
-	};
 	outputs.push_back(path);
 	for (size_t i = 0; i < outputs.size(); ++i) {
 		const auto& output = outputs[i];
@@ -125,7 +126,7 @@ static bool CheckExportPaths(const GenerationSpec& spec, const wxString& path, s
 			return false;
 		}
 		for (size_t j = 0; j < i; ++j) {
-			if (sameFile(output, outputs[j])) {
+			if (SameExportFile(output, outputs[j])) {
 				error = "Choose distinct output filenames for the recipe and its PNGs.";
 				return false;
 			}
@@ -137,10 +138,32 @@ static bool CheckExportPaths(const GenerationSpec& spec, const wxString& path, s
 				error = "Recipe paths cannot contain embedded NUL.";
 				return false;
 			}
-			if (!input->empty() && sameFile(output, *input)) {
+			if (!input->empty() && SameExportFile(output, *input)) {
 				error = "Choose a different export name to preserve the original input: " + *input;
 				return false;
 			}
+		}
+	}
+	return true;
+}
+
+bool ProceduralRecipe::CheckEditorOutput(const wxString& path, const wxString& dataDirectory, const GenerationSpec& spec,
+		const wxString& activeRecipe, const wxString& originalMask, wxString& error) {
+	error.clear();
+	if (!CheckExportPaths(spec, path, {}, error)) return false;
+	// Keep the original mask protected even after painting clears its path.
+	for (const auto& input : { activeRecipe, originalMask }) {
+		if (!input.empty() && SameExportFile(path, input)) {
+			error = "Choose another output name to preserve " + input;
+			return false;
+		}
+	}
+	for (const auto* name : { "buildings.json", "world_legend.json", "default_legend.json", "ice_legend.json",
+			"biome_doodads.json", "sidecar.json" }) {
+		const auto input = wxFileName(dataDirectory, name).GetFullPath();
+		if (SameExportFile(path, input)) {
+			error = "Choose another output name to preserve the editor data file " + input;
+			return false;
 		}
 	}
 	return true;

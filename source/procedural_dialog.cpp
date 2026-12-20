@@ -588,7 +588,9 @@ void ProceduralDialog::OnSaveRecipe(wxCommandEvent& event) {
 		return;
 	}
 	wxString error;
-	if (!ProceduralRecipe::Save(dlg.GetPath(), BuildSpecFromDialog(), error, ProceduralRecipe::PathMode::RelativeToRecipe)) {
+	const auto spec = BuildSpecFromDialog();
+	if (!ProceduralRecipe::CheckEditorOutput(dlg.GetPath(), g_gui.GetProceduralDataDirectory(), spec, {}, {}, error) ||
+		!ProceduralRecipe::Save(dlg.GetPath(), spec, error, ProceduralRecipe::PathMode::RelativeToRecipe)) {
 		g_gui.PopupDialog(this, "Save failed", error, wxOK | wxICON_ERROR);
 	} else {
 		SelectRecipe(dlg.GetPath());
@@ -1141,25 +1143,12 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
     canvas->Bind(wxEVT_LEFT_DOWN,[&](wxMouseEvent& event){lastPaint={-1,-1};paintAt(event);if(paintMode->GetSelection()!=0 && !canvas->HasCapture())canvas->CaptureMouse();event.Skip();});
     canvas->Bind(wxEVT_LEFT_UP,[&](wxMouseEvent& event){lastPaint={-1,-1};if(canvas->HasCapture())canvas->ReleaseMouse();event.Skip();});
     canvas->Bind(wxEVT_MOUSE_CAPTURE_LOST,[&](wxMouseCaptureLostEvent&){lastPaint={-1,-1};});
-	// Keep the input paths even after painting switches the mask to an in-memory snapshot.
+	const auto dataDirectory = g_gui.GetProceduralDataDirectory();
 	auto protectsInputs = [&](const wxString& output) {
-		wxArrayString inputs;
-		for (const auto* path : { &resolved.world.heightmapPath, &resolved.world.biomeHintsPath, &resolved.world.landMaskPath,
-				&resolved.world.catalogPath, &resolved.world.objectProfilePath, &resolved.imageMask.legendPath, &resolved.imageMask.imagePath,
-				&resolved.world.natureMaskPath, &worldSettings.natureMaskPath }) {
-			if (!path->empty()) inputs.Add(*path);
-		}
-		if (resolved.world.catalogPath.empty()) inputs.Add(g_gui.GetProceduralDataDirectory() + "buildings.json");
-		if (resolved.imageMask.legendPath.empty()) inputs.Add(g_gui.GetProceduralDataDirectory() + "world_legend.json");
-		if (activeRecipe) inputs.Add(recipeFiles[activeRecipe - 1]);
-		for (const auto& input : inputs) {
-			if (wxFileName(output).SameAs(wxFileName(input))) {
-				g_gui.PopupDialog(&preview, "Choose another export name",
-					"This export would overwrite a source file. Choose another name or directory to preserve " + input, wxOK | wxICON_ERROR);
-				return false;
-			}
-		}
-		return true;
+		if (ProceduralRecipe::CheckEditorOutput(output, dataDirectory, resolved,
+				activeRecipe ? recipeFiles[activeRecipe - 1] : wxString(), worldSettings.natureMaskPath, error)) return true;
+		g_gui.PopupDialog(&preview, "Choose another export name", error, wxOK | wxICON_ERROR);
+		return false;
 	};
     saveMask->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
         if (!rendered.IsOk() || enteredSeed() != plan.settings.seed || resolved.world.natureMask.empty()) return;

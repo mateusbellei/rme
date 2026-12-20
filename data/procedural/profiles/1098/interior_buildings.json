@@ -328,13 +328,9 @@
           "x": 3,
           "y": 7,
           "floor": 0,
-          "brushes": [
-            "world bed 0",
-            "world bed 1",
-            "world bed 2",
-            "world bed 3"
-          ],
-          "required": true
+          "required": true,
+          "brush": "world chair east",
+          "placementRadius": 3
         },
         {
           "x": 9,
@@ -364,13 +360,9 @@
           "x": 3,
           "y": 7,
           "floor": 1,
-          "brushes": [
-            "world bed 0",
-            "world bed 1",
-            "world bed 2",
-            "world bed 3"
-          ],
-          "required": true
+          "required": true,
+          "brush": "world chair east",
+          "placementRadius": 3
         },
         {
           "x": 9,
@@ -400,13 +392,9 @@
           "x": 3,
           "y": 7,
           "floor": 2,
-          "brushes": [
-            "world bed 0",
-            "world bed 1",
-            "world bed 2",
-            "world bed 3"
-          ],
-          "required": true
+          "required": true,
+          "brush": "world chair east",
+          "placementRadius": 3
         },
         {
           "x": 9,
@@ -637,13 +625,9 @@
           "x": 3,
           "y": 7,
           "floor": 0,
-          "brushes": [
-            "world bed 0",
-            "world bed 1",
-            "world bed 2",
-            "world bed 3"
-          ],
-          "required": true
+          "required": true,
+          "brush": "world stone pillar",
+          "placementRadius": 3
         },
         {
           "x": 9,
@@ -673,13 +657,9 @@
           "x": 3,
           "y": 7,
           "floor": 1,
-          "brushes": [
-            "world bed 0",
-            "world bed 1",
-            "world bed 2",
-            "world bed 3"
-          ],
-          "required": true
+          "required": true,
+          "brush": "world stone pillar",
+          "placementRadius": 3
         },
         {
           "x": 9,
@@ -709,13 +689,9 @@
           "x": 3,
           "y": 7,
           "floor": 2,
-          "brushes": [
-            "world bed 0",
-            "world bed 1",
-            "world bed 2",
-            "world bed 3"
-          ],
-          "required": true
+          "required": true,
+          "brush": "world stone pillar",
+          "placementRadius": 3
         },
         {
           "x": 9,
@@ -946,13 +922,9 @@
           "x": 3,
           "y": 7,
           "floor": 0,
-          "brushes": [
-            "world bed 0",
-            "world bed 1",
-            "world bed 2",
-            "world bed 3"
-          ],
-          "required": true
+          "required": true,
+          "brush": "world training target",
+          "placementRadius": 3
         },
         {
           "x": 9,
@@ -970,13 +942,9 @@
           "x": 3,
           "y": 7,
           "floor": 1,
-          "brushes": [
-            "world bed 0",
-            "world bed 1",
-            "world bed 2",
-            "world bed 3"
-          ],
-          "required": true
+          "required": true,
+          "brush": "world training target",
+          "placementRadius": 3
         },
         {
           "x": 9,
@@ -994,13 +962,9 @@
           "x": 3,
           "y": 7,
           "floor": 2,
-          "brushes": [
-            "world bed 0",
-            "world bed 1",
-            "world bed 2",
-            "world bed 3"
-          ],
-          "required": true
+          "required": true,
+          "brush": "world training target",
+          "placementRadius": 3
         },
         {
           "x": 9,

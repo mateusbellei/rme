@@ -464,8 +464,15 @@ static void TestLocalNatureRecipe() {
 	GenerationSpec loaded;
 	Check(ProceduralRecipe::ExportEditableWorld(output, prefix, spec, plan, error) && ProceduralRecipe::Load(output, loaded, error),
 		"World export must still provide an editable recipe without a painted mask");
-	Check(loaded.world.natureMaskPath.empty() && loaded.world.protectExisting && loaded.world.heightmapPath == prefix + "_heightmap.png",
+	Check(!loaded.useSelection && loaded.world.natureMaskPath.empty() && loaded.world.protectExisting && loaded.world.heightmapPath == prefix + "_heightmap.png",
 		"A new world's blank mask template must remain unbound");
+	Check(!ProceduralRecipe::ExportEditableWorld(output, prefix, loaded, plan, error),
+		"A full export must not replace its own geography inputs");
+	Check(!ProceduralRecipe::ExportEditableWorld(mask, prefix, spec, plan, error),
+		"The recipe and its blank nature template need distinct destinations");
+	auto collisions = spec;
+	collisions.world.catalogPath = output;
+	Check(!ProceduralRecipe::Save(output, collisions, error), "Saving a recipe must not replace a source catalog");
 
 	spec.world.heightmapPath = wxPath(assets / "height.png");
 	spec.world.biomeHintsPath = wxPath(assets / "biomes.png");
@@ -505,6 +512,27 @@ static void TestLocalNatureRecipe() {
 	bad = spec;
 	bad.world.heightmapPath = mask;
 	Check(!ProceduralRecipe::SaveLocalNature(output, mask, bad, plan, error), "The local mask must not overwrite an original geography input");
+	bad = spec;
+	bad.world.natureMaskPath = mask;
+	bad.world.natureMask[100] = 1;
+	Check(!ProceduralRecipe::SaveLocalNature(output, mask, bad, plan, error), "Local export must not replace its original nature mask");
+	Check(!ProceduralRecipe::Save(output, bad, error), "A selection must not move a saved mask to different bounds");
+#ifdef _WIN32
+	// Deny deletion of the JSON, while allowing sibling temp files and PNGs.
+	// Publication has to restore an existing mask and remove a new orphan.
+	{
+		const auto fresh = prefix + "_new.png";
+		bad.world.natureMaskPath.clear();
+		auto locked = CreateFileW(output.wc_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		Check(locked != INVALID_HANDLE_VALUE, "Lock the old recipe for the PNG rollback test");
+		wxLogNull quiet;
+		const bool replaced = ProceduralRecipe::SaveLocalNature(output, mask, bad, plan, error);
+		const bool created = ProceduralRecipe::SaveLocalNature(output, fresh, bad, plan, error);
+		CloseHandle(locked);
+		Check(!replaced && !created && !wxFileExists(fresh), "A locked JSON must not publish a new companion PNG");
+		Check(ProceduralRecipe::Load(output, loaded, error) && loaded.world.natureMaskPath == mask, "A locked recipe must remain readable");
+	}
+#endif
 	checkMask();
 	spec.world.natureMaskPath = wxPath(assets / "old-mask.png");
 	spec.world.protectExisting = true;

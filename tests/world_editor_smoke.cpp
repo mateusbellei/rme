@@ -653,7 +653,20 @@ namespace {
 		void Run(Editor& editor, const wxString& recipe) {
 			Register();
 			ProceduralDialog dialog(nullptr, editor);
+			GenerationSpec custom;
+			wxString error;
+			Check(ProceduralRecipe::Load(recipe, custom, error), "Read the world dialog fixture");
+			custom.imageMask.legendPath = wxFileName(recipe).GetPath() + "/custom_default_legend.json";
+			custom.world.natureMaskPath = wxFileName(recipe).GetPath() + "/test-mask.png";
+			custom.useSelection = false;
+			const wxString customPath = wxFileName(recipe).GetPath() + "/custom-inputs.json";
+			Check(ProceduralRecipe::Save(customPath, custom, error) && dialog.LoadRecipe(customPath), "Open a custom mask recipe");
+			auto* selection = Control<wxCheckBox>(&dialog, "Use current map selection");
+			Check(!selection->IsEnabled() && !selection->GetValue(), "A saved mask must not follow the selection");
+			Check(wxFileName(Control<wxTextCtrl>(&dialog, "Legend path")->GetValue()).SameAs(wxFileName(custom.imageMask.legendPath)),
+				"Preserve external legends even when their names end with default_legend.json");
 			Check(dialog.LoadRecipe(recipe), "Load external recipe through the UI");
+			Check(selection->IsEnabled(), "An ordinary recipe can use a selection again");
 			const auto before = MapHash(editor.map);
 			const int result = dialog.ShowModal();
 			Check(failure.empty(), failure);
@@ -982,7 +995,16 @@ static int RunWorldScenario(const wxString& outputDirectory, bool blocks) {
 			Check(originalInputs() == beforeExport, "Local export must preserve all original recipe, geography and client inputs");
 			GenerationSpec reloaded, replay;
 			WorldGen::Plan replayPlan;
-			const bool rebuilt = ProceduralRecipe::Load(localRecipe, reloaded, error) && WorldEditor::BuildPlan(editor, reloaded, replay, replayPlan, error);
+			Check(ProceduralRecipe::Load(localRecipe, reloaded, error), "Reload a painted preview");
+			auto invalid = reloaded;
+			invalid.world.natureFloor = 8;
+			Check(!WorldEditor::BuildPlan(editor, invalid, replay, replayPlan, error) && error.Contains("natureFloor"),
+				"Do not open a preview on an unavailable mask floor");
+			invalid = reloaded;
+			invalid.useSelection = true;
+			Check(!WorldEditor::BuildPlan(editor, invalid, replay, replayPlan, error) && error.Contains("useSelection"),
+				"A selection cannot move an existing mask");
+			const bool rebuilt = WorldEditor::BuildPlan(editor, reloaded, replay, replayPlan, error);
 			Check(rebuilt, "Reopen and rebuild the painted preview: " + nstr(error));
 			Check(WorldGen::Fingerprint(replayPlan) == WorldGen::Fingerprint(plan) &&
 				replay.world.natureMask == local.world.natureMask && replay.world.natureFloor == local.world.natureFloor &&
@@ -1002,6 +1024,22 @@ static int RunWorldScenario(const wxString& outputDirectory, bool blocks) {
             const auto accessPreview=WorldEditor::Render(plan,0,WorldEditor::PreviewLayer::PathDistance,&local);
             Check(accessPreview.IsOk() && accessPreview.GetWidth()==plan.settings.width,"Path-access diagnostic renders the complete selected floor");
 			Check(scopedPreview.IsOk() && scopedPreview.GetBlue(0,0)==basePreview.GetBlue(0,0)/4,"Local preview dims preserved cells");
+			const auto scopedRoles = WorldEditor::Render(plan, 0, WorldEditor::PreviewLayer::ConstructionRoles, &local);
+			const auto door = firstBuilding.entrance;
+			Check(scopedRoles.GetRed(door.x, door.y) == 63 && scopedRoles.GetBlue(door.x, door.y) == 63,
+				"The construction overlay must keep a protected entrance dimmed");
+			bool checkedFurniture = false;
+			for (const auto& building : plan.buildings) {
+				const auto fixture = WorldGen::RotateBlueprint(plan.catalog[building.blueprint], building.rotation);
+				for (const auto& object : fixture.objects) {
+					if (object.floor != 0) continue;
+					const int x = building.origin.x + object.x, y = building.origin.y + object.y;
+					Check(scopedPreview.GetGreen(x, y) == 63 && scopedPreview.GetBlue(x, y) == 63,
+						"The furniture overlay must stay dimmed in local nature mode");
+					checkedFurniture = true;
+				}
+			}
+			Check(checkedFurniture, "The local preview must include furniture");
 			const auto surfaceStart=std::chrono::steady_clock::now();
 			const bool localApplied=WorldEditor::ApplyPlan(editor,replay,replayPlan,error,&localStats);
 			if(std::getenv("RME_WORLD_PERF"))std::cout << "METRIC surface " << blocks << ' ' << std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-surfaceStart).count() << ' ' << MapHash(editor.map) << '\n';

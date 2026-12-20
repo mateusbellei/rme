@@ -133,7 +133,8 @@ ProceduralDialog::ProceduralDialog(wxWindow* parent, Editor& editor) :
 
 	grid->Add(new wxStaticText(content, wxID_ANY, "Legend / color mappings (JSON):"), 0, wxALIGN_CENTER_VERTICAL);
 	wxBoxSizer* legendRow = new wxBoxSizer(wxHORIZONTAL);
-	txtLegendPath = new wxTextCtrl(content, wxID_ANY, g_gui.GetProceduralDataDirectory() + wxString("default_legend.json"));
+	txtLegendPath = new wxTextCtrl(content, wxID_ANY, g_gui.GetProceduralDataDirectory() + wxString("world_legend.json"));
+	txtLegendPath->SetName("Legend path");
 	legendRow->Add(txtLegendPath, 1, wxEXPAND | wxRIGHT, 4);
 	legendRow->Add(new wxButton(content, ID_BROWSE_LEGEND, "Browse..."), 0);
 	grid->Add(legendRow, 1, wxEXPAND);
@@ -194,6 +195,7 @@ ProceduralDialog::ProceduralDialog(wxWindow* parent, Editor& editor) :
 
 	wxStaticBoxSizer* sbTarget = new wxStaticBoxSizer(wxVERTICAL, content, "Target area");
 	chkUseSelection = new wxCheckBox(content, ID_USE_SELECTION, "Use current map selection");
+	chkUseSelection->SetName("Use current map selection");
 	sbTarget->Add(chkUseSelection, 0, wxALL, 4);
 	targetSummary = new wxStaticText(content, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
 	targetSummary->SetMinSize(wxSize(1, 2 * targetSummary->GetCharHeight() + 6));
@@ -218,6 +220,8 @@ ProceduralDialog::ProceduralDialog(wxWindow* parent, Editor& editor) :
 	chkDoodads = new wxCheckBox(content, ID_DOODADS, "Place biome doodads (trees, ice props, etc.)");
 	chkSidecar = new wxCheckBox(content, ID_SIDECAR, "Run Python sidecar (LLM hook)");
 	chkBorderize->SetValue(true);
+	chkRandomize->SetValue(true);
+	chkPlaceWalls->SetValue(true);
 	sbPipeline->Add(chkBorderize, 0, wxALL, 4);
 	sbPipeline->Add(chkRandomize, 0, wxALL, 4);
 	sbPipeline->Add(chkPlaceWalls, 0, wxALL, 4);
@@ -303,6 +307,9 @@ void ProceduralDialog::ShowRegion(const GenerationRegion& region) {
 }
 
 void ProceduralDialog::SyncFromSelection() {
+	const bool local = rbWorldPlan->GetValue() && !worldSettings.natureMaskPath.empty();
+	if (local) chkUseSelection->SetValue(false);
+	chkUseSelection->Enable(!local);
 	const bool selected = chkUseSelection->GetValue() && editor.hasSelection();
 	if (selected) {
 		if (!usingSelection) manualRegion = BuildSpecFromDialog().region;
@@ -414,14 +421,17 @@ void ProceduralDialog::OnModeChanged(wxCommandEvent& event) {
 	btnWorldSettings->Enable(worldMode);
 	chkProtectExisting->Enable(worldMode);
 	btnGenerate->SetLabel(worldMode ? "Preview world..." : "Generate");
-	if (worldMode && txtLegendPath->GetValue().EndsWith("default_legend.json")) {
-		txtLegendPath->SetValue(g_gui.GetProceduralDataDirectory() + "world_legend.json");
-		chkPlaceWalls->SetValue(true);
-		chkRandomize->SetValue(true);
-	} else if (!worldMode && txtLegendPath->GetValue().EndsWith("world_legend.json")) {
-		txtLegendPath->SetValue(g_gui.GetProceduralDataDirectory() + "default_legend.json");
+	// Loading a recipe must preserve its legend and pipeline, even for matching filenames.
+	if (event.GetEventObject() && !txtLegendPath->IsEmpty()) {
+		const auto data = g_gui.GetProceduralDataDirectory();
+		const wxFileName current(txtLegendPath->GetValue());
+		if (worldMode && current.SameAs(wxFileName(data + "default_legend.json"))) {
+			txtLegendPath->SetValue(data + "world_legend.json");
+		} else if (!worldMode && current.SameAs(wxFileName(data + "world_legend.json"))) {
+			txtLegendPath->SetValue(data + "default_legend.json");
+		}
 	}
-	RefreshSummary();
+	SyncFromSelection();
 	content->Layout(); content->FitInside();
 }
 
@@ -556,7 +566,6 @@ void ProceduralDialog::ApplySpecToDialog(const GenerationSpec& spec) {
 		wxCommandEvent modeEvent;
 		OnModeChanged(modeEvent);
 	}
-	SyncFromSelection();
 }
 
 void ProceduralDialog::OnBrowseImage(wxCommandEvent& event) {
@@ -688,7 +697,7 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	auto* rivers = spin("River sources:", 0, 64, settings.riverCount);
 	auto* mountainLevels = spin("Mountain floors above surface:", 0, 4, settings.mountainLevels);
 
-	page("Towns & roads", "Set placement and building targets. Some lots may be skipped to preserve access and terrain.");
+	page("Towns and roads", "Set placement and building targets. Some lots may be skipped to preserve access and terrain.");
 	grid->Add(new wxStaticText(content, wxID_ANY, "Settlement layout:"), 0, wxALIGN_CENTER_VERTICAL);
 	auto* settlementLayout = new wxChoice(content, wxID_ANY);
 	settlementLayout->Append("Organic village lots");
@@ -718,7 +727,7 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	auto* streetVariation = spin("Street irregularity %:", 0, 60, settings.streetVariation);
 	auto* road = spin("Road width:", 1, 4, settings.roadWidth);
 
-	page("Caves & travel", "Choose underground levels and travel links. Physical stairs need compatible directional items.");
+	page("Caves and travel", "Choose underground levels and travel links. Physical stairs need compatible directional items.");
 	grid->Add(new wxStaticText(content, wxID_ANY, "Vertical travel:"), 0, wxALIGN_CENTER_VERTICAL);
 	auto* physicalStairs = new wxCheckBox(content, wxID_ANY, "Physical directional stairs");
 	physicalStairs->SetValue(settings.physicalStairs); grid->Add(physicalStairs, 0, wxEXPAND);
@@ -736,13 +745,23 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	travel->Enable(!settings.physicalStairs);
 	physicalStairs->Bind(wxEVT_CHECKBOX,[=](wxCommandEvent&) { travel->Enable(!physicalStairs->GetValue()); });
 
-	page("PNG & materials", "Match catalog and brushes to the loaded client. For local nature, use the original world and paint white only where ground and objects may be replaced.");
+	page("PNG and materials", "Match catalog and brushes to the loaded client. For local nature, use the original world and paint white only where ground and objects may be replaced.");
 	grid->Add(new wxStaticText(content, wxID_ANY, "Building wall brush:"), 0, wxALIGN_CENTER_VERTICAL);
 	auto* wall = new wxTextCtrl(content, wxID_ANY, worldSettings.wallBrushName);
 	grid->Add(wall, 1, wxEXPAND);
 	grid->Add(new wxStaticText(content, wxID_ANY, "Construction catalog (blank = default):"), 0, wxALIGN_CENTER_VERTICAL);
+	// Show the filename even when the directory prefix exceeds the field width.
+	auto showFileName = [](wxTextCtrl* field) {
+		field->SetInsertionPointEnd();
+		field->SetToolTip(field->GetValue());
+		field->Bind(wxEVT_TEXT, [field](wxCommandEvent& event) {
+			field->SetToolTip(field->GetValue());
+			event.Skip();
+		});
+	};
 	auto* catalogRow = new wxBoxSizer(wxHORIZONTAL);
 	auto* catalog = new wxTextCtrl(content, wxID_ANY, worldSettings.catalogPath);
+	showFileName(catalog);
 	auto* browseCatalog = new wxButton(content, wxID_ANY, "Browse...");
 	catalogRow->Add(catalog, 1, wxRIGHT, 4);
 	catalogRow->Add(browseCatalog, 0);
@@ -751,18 +770,25 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 		wxFileDialog picker(content, "Choose construction catalog", "", "", "JSON (*.json)|*.json", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 		if (picker.ShowModal() == wxID_OK) {
 			catalog->SetValue(picker.GetPath());
+			catalog->SetInsertionPointEnd();
 		}
 	});
 	auto assetPath = [&](const wxString& label, const wxString& initial, const wxString& filter) {
 		grid->Add(new wxStaticText(content, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
 		auto* row = new wxBoxSizer(wxHORIZONTAL);
 		auto* path = new wxTextCtrl(content, wxID_ANY, initial);
+		showFileName(path);
 		auto* browse = new wxButton(content, wxID_ANY, "Browse...");
 		row->Add(path, 1, wxRIGHT, 4);
 		row->Add(browse, 0);
 		grid->Add(row, 1, wxEXPAND);
-		browse->Bind(wxEVT_BUTTON, [content, path, label, filter](wxCommandEvent&) {wxFileDialog picker(content,label,"","",filter,wxFD_OPEN|wxFD_FILE_MUST_EXIST);if(picker.ShowModal()==wxID_OK){path->SetValue(picker.GetPath());
-} });
+		browse->Bind(wxEVT_BUTTON, [content, path, label, filter](wxCommandEvent&) {
+			wxFileDialog picker(content, label, "", "", filter, wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+			if (picker.ShowModal() == wxID_OK) {
+				path->SetValue(picker.GetPath());
+				path->SetInsertionPointEnd();
+			}
+		});
 		return path;
 	};
 	auto* heightmap = assetPath("Heightmap PNG (optional grayscale):", worldSettings.heightmapPath, "PNG (*.png)|*.png");
@@ -858,7 +884,7 @@ void ProceduralDialog::OnWorldSettings(wxCommandEvent& event) {
 	if (!worldSettings.natureMaskPath.empty() && candidate.natureMaskPath.empty())
 		chkProtectExisting->SetValue(true);
 	worldSettings = std::move(candidate);
-	RefreshSummary();
+	SyncFromSelection();
 }
 
 void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
@@ -912,7 +938,7 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		town->Enable(!plan.settlements.empty());
 	};
 	listTowns();
-	town->SetToolTip("Zoom to a town and open the editor there after applying the world.");
+	town->SetToolTip("Zoom to a town. Applying generates all floors and opens the editor at the town on the surface.");
 	controls->Add(town, 1, wxRIGHT, 8);
 	controls->Add(zoom, 0);
 	layout->Add(controls, 0, wxEXPAND | wxALL, 8);
@@ -1049,6 +1075,7 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		}
 		const int view = views->GetSelection();
 		if (!rendered.IsOk() || renderedFloor != index || renderedView != view) {
+			inspection->SetLabelText("Point at a building to inspect its role, floor and furniture anchors.");
 			const wxImage image = WorldEditor::Render(plan, plan.layers[index].offsetZ, static_cast<WorldEditor::PreviewLayer>(view), &resolved);
 			rendered = image.IsOk() ? wxBitmap(image) : wxNullBitmap;
 			renderedFloor = index;
@@ -1099,12 +1126,33 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
     canvas->Bind(wxEVT_LEFT_DOWN,[&](wxMouseEvent& event){lastPaint={-1,-1};paintAt(event);if(paintMode->GetSelection()!=0 && !canvas->HasCapture())canvas->CaptureMouse();event.Skip();});
     canvas->Bind(wxEVT_LEFT_UP,[&](wxMouseEvent& event){lastPaint={-1,-1};if(canvas->HasCapture())canvas->ReleaseMouse();event.Skip();});
     canvas->Bind(wxEVT_MOUSE_CAPTURE_LOST,[&](wxMouseCaptureLostEvent&){lastPaint={-1,-1};});
+	// Keep the input paths even after painting switches the mask to an in-memory snapshot.
+	auto protectsInputs = [&](const wxString& output) {
+		wxArrayString inputs;
+		for (const auto* path : { &resolved.world.heightmapPath, &resolved.world.biomeHintsPath, &resolved.world.landMaskPath,
+				&resolved.world.catalogPath, &resolved.world.objectProfilePath, &resolved.imageMask.legendPath, &resolved.imageMask.imagePath,
+				&resolved.world.natureMaskPath, &worldSettings.natureMaskPath }) {
+			if (!path->empty()) inputs.Add(*path);
+		}
+		if (resolved.world.catalogPath.empty()) inputs.Add(g_gui.GetProceduralDataDirectory() + "buildings.json");
+		if (resolved.imageMask.legendPath.empty()) inputs.Add(g_gui.GetProceduralDataDirectory() + "world_legend.json");
+		if (activeRecipe) inputs.Add(recipeFiles[activeRecipe - 1]);
+		for (const auto& input : inputs) {
+			if (wxFileName(output).SameAs(wxFileName(input))) {
+				g_gui.PopupDialog(&preview, "Choose another export name",
+					"This export would overwrite a source file. Choose another name or directory to preserve " + input, wxOK | wxICON_ERROR);
+				return false;
+			}
+		}
+		return true;
+	};
     saveMask->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
         if (!rendered.IsOk() || enteredSeed() != plan.settings.seed || resolved.world.natureMask.empty()) return;
         wxFileDialog picker(&preview,"Save local nature recipe","","local-nature.json","JSON recipe (*.json)|*.json",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
         if(picker.ShowModal()!=wxID_OK)return;
         wxFileName prefix(picker.GetPath());prefix.ClearExt();
         const auto maskPath=prefix.GetFullPath()+"_nature.png";
+        if (!protectsInputs(picker.GetPath()) || !protectsInputs(maskPath)) return;
         if(wxFileExists(maskPath) && g_gui.PopupDialog(&preview,"Replace mask?","Replace the companion nature mask PNG?",wxYES_NO|wxNO_DEFAULT|wxICON_QUESTION)!=wxID_YES)return;
         if (!ProceduralRecipe::SaveLocalNature(picker.GetPath(), maskPath, resolved, plan, error)) {
             g_gui.PopupDialog(&preview, "Export failed", error, wxOK | wxICON_ERROR);
@@ -1120,6 +1168,24 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		if (index >= 0 && plan.Contains(point)) {
 			const auto& layer = plan.layers[index];
 			const auto& cell = layer.cells[plan.Index(point)];
+			if (cell.terrain == WorldGen::Terrain::BuildingFloor) {
+				for (const auto& building : plan.buildings) {
+					if (point.x < building.origin.x || point.x >= building.origin.x + building.width ||
+						point.y < building.origin.y || point.y >= building.origin.y + building.height) continue;
+					const auto& blueprint = plan.catalog[building.blueprint];
+					const int level = -layer.offsetZ;
+					const auto anchors = std::count_if(blueprint.objects.begin(), blueprint.objects.end(),
+						[level](const auto& object) { return object.floor == level; });
+					const wxString detail = level == building.levels ? wxString("Roof") :
+						wxString::Format("Floor %d/%d  |  %u furniture anchors", level + 1, building.levels, unsigned(anchors));
+					inspection->SetLabelText(wxString::Format("(%d, %d, %d)  Town %d  |  %s  |  %s  |  %s",
+						resolved.region.originX + point.x, resolved.region.originY + point.y, resolved.region.z + layer.offsetZ,
+						building.settlement + 1, wxString::FromUTF8(blueprint.id),
+						wxString::FromUTF8(WorldGen::BlueprintRole(blueprint)), detail));
+					event.Skip();
+					return;
+				}
+			}
 			inspection->SetLabel(wxString::Format("(%d, %d, %d)  %s  |  elevation %u  moisture %u  temperature %u", resolved.region.originX + point.x, resolved.region.originY + point.y, resolved.region.z + layer.offsetZ, wxString::FromUTF8(WorldGen::TerrainName(cell.terrain)), unsigned(cell.elevation), unsigned(cell.moisture), unsigned(cell.temperature)));
 		}
 		event.Skip();
@@ -1171,6 +1237,7 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 	});
 	town->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) {
 		const int index = town->GetSelection() - 1;
+		inspection->SetLabelText("Point at a building to inspect its role, floor and furniture anchors.");
 		zoom->SetSelection(index < 0 ? 0 : 3);
 		redraw();
 		if (index < 0) return;
@@ -1205,27 +1272,11 @@ void ProceduralDialog::OnPreviewWorld(wxCommandEvent& event) {
 		}
 		const auto manifest = base + ".json";
 		outputs.Add(manifest);
-		wxArrayString inputs;
-		for (const auto* path : { &resolved.world.heightmapPath, &resolved.world.biomeHintsPath, &resolved.world.landMaskPath,
-				&resolved.world.catalogPath, &resolved.world.objectProfilePath, &resolved.imageMask.legendPath, &resolved.imageMask.imagePath,
-				&resolved.world.natureMaskPath }) {
-			if (!path->empty()) inputs.Add(*path);
-		}
-		if (resolved.world.catalogPath.empty()) inputs.Add(g_gui.GetProceduralDataDirectory() + "buildings.json");
-		if (resolved.imageMask.legendPath.empty()) inputs.Add(g_gui.GetProceduralDataDirectory() + "world_legend.json");
-		if (!worldSettings.natureMaskPath.empty()) inputs.Add(worldSettings.natureMaskPath);
-		if (activeRecipe) inputs.Add(recipeFiles[activeRecipe - 1]);
 		size_t existing = 0;
 		wxString example;
 		for (const auto& output : outputs) {
 			if (wxFileExists(output)) {
-				for (const auto& input : inputs) {
-					if (wxFileName(output).SameAs(wxFileName(input))) {
-						g_gui.PopupDialog(&preview, "Choose another export name",
-							"This export would overwrite a source file. Choose another name or directory to preserve " + input, wxOK | wxICON_ERROR);
-						return;
-					}
-				}
+				if (!protectsInputs(output)) return;
 				if (output == manifest && wxFileName(output).SameAs(picker.GetPath())) continue;
 				if (!existing) example = wxFileName(output).GetFullName();
 				++existing;

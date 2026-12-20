@@ -1132,6 +1132,10 @@ namespace WorldEditor {
 	bool BuildPlan(Editor& editor, const GenerationSpec& spec, GenerationSpec& resolved, WorldGen::Plan& plan, wxString& error, const WorldGen::ProgressCallback& progress) {
 		error.clear();
 		resolved = spec;
+		if (spec.useSelection && !spec.world.natureMaskPath.empty()) {
+			error = "A local nature mask needs its saved region. Disable useSelection.";
+			return false;
+		}
 		// World floors have their own bounds; legacy elevation is unrelated.
 		resolved.elevation.maxLevels = 0;
 		if (!ProceduralCommon::ResolveRegion(editor, resolved, error)) {
@@ -1184,6 +1188,11 @@ namespace WorldEditor {
 		}
 		if (!WorldGen::Build(settings, plan, buildError, &catalog, &input, progress)) {
 			error = wxstr(buildError);
+			return false;
+		}
+		if (!resolved.world.natureMask.empty() && !plan.FindLayer(resolved.world.natureFloor)) {
+			error = wxString::Format("Nature mask floor offset %d (natureFloor) is missing. Choose an existing floor between %d and %d.",
+				resolved.world.natureFloor, WorldGen::HighestOffset(plan), settings.caveDepth);
 			return false;
 		}
 		if (resolved.region.z + WorldGen::HighestOffset(plan) < 0) { error = "Requested roofs/highlands exceed the map z range."; return false; }
@@ -1342,7 +1351,6 @@ namespace WorldEditor {
 					const uint32_t amount = uint32_t(value) * 255 / 10000;
 					color = view == PreviewLayer::Moisture ? (amount << 8) | 0xFF : (view == PreviewLayer::Temperature ? (amount << 16) | ((255 - amount) << 8) : amount * 0x010101);
 				}
-				if(scope && scope->world.natureMask.size()==layer->cells.size() && !SelectedNature(*scope,plan,x,y,floor)) color=((color>>16)/4<<16)|(((color>>8)&255)/4<<8)|((color&255)/4);
 				image.SetRGB(x, y, uint8_t(color >> 16), uint8_t(color >> 8), uint8_t(color));
 				image.SetAlpha(x, y, cell.terrain == WorldGen::Terrain::Void ? 0 : 255);
 			}
@@ -1371,6 +1379,17 @@ namespace WorldEditor {
 				for (const auto& object : blueprint.objects) {
 					if (object.floor < building.levels && -object.floor == floor) {
 						image.SetRGB(building.origin.x + object.x, building.origin.y + object.y, 0, 255, 255);
+					}
+				}
+			}
+		}
+		// Apply the scope last, so overlays cannot brighten protected rooms or furniture.
+		if (scope && scope->world.natureMask.size() == layer->cells.size()) {
+			auto* rgb = image.GetData();
+			for (int y = 0; y < plan.settings.height; ++y) {
+				for (int x = 0; x < plan.settings.width; ++x, rgb += 3) {
+					if (!SelectedNature(*scope, plan, x, y, floor)) {
+						for (int channel = 0; channel < 3; ++channel) rgb[channel] /= 4;
 					}
 				}
 			}

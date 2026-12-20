@@ -845,7 +845,7 @@ mask; rivers/lakes may still carve white land. This lets an outline remain fixed
 while changing the master seed to vary relief, climate, towns and caves. The
 mask controls the coastline, not a pixel-perfect final terrain category.
 
-Preview **Export plan / editable PNGs�** and batch `--editable-inputs` now include
+Preview **Export plan / editable PNGs…** and batch `--editable-inputs` now include
 `*_land.png`, alongside heightmap, biome hints and a linked editable recipe.
 Paint black/white with a hard-edged pencil; disable antialiasing. Transparent
 areas resume procedural generation. Open the exported editable recipe after
@@ -955,3 +955,14 @@ small cost to radial sites. Every candidate uses the existing blueprint,
 clearance, slope and entrance-routing checks. Changing layout can change the
 building mix, routes and decorations. The setting does not move authored
 plaza anchors or change the shape of imported building templates.
+
+### Furnished highlands
+
+Load `example_interior_highlands_1098.json` on a blank 256 by 256 map at z=7
+with the bundled 10.98 materials. Visit the town around (184, 179). The five
+templates in `profiles/1098/interior_buildings.json` use separate layouts per
+floor, staggered partitions, bedrooms, dining spaces and a training courtyard.
+Inspect rooms on z=5–7, roofs and mountain terraces above them, and four cave
+floors on z=8–11. The recipe requests six wilderness entrances and 24 chamber
+attempts per cave floor. Physical stairs depend on the configured client and
+server. These interiors provide scenery without NPC scripts or house ownership.

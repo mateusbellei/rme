@@ -1,0 +1,61 @@
+{
+  "version": 4,
+  "source": "world",
+  "pathBase": "recipe",
+  "seed": 20261027,
+  "region": {
+    "originX": 0,
+    "originY": 0,
+    "width": 256,
+    "height": 256,
+    "z": 7
+  },
+  "legend": "../world_legend.json",
+  "world": {
+    "shape": "continent",
+    "seaLevel": 4200,
+    "rivers": 0,
+    "settlements": 1,
+    "buildings": 14,
+    "buildingLevels": 3,
+    "caveDepth": 4,
+    "layout": "organic",
+    "roadWidth": 3,
+    "protectExisting": true,
+    "wallBrush": "stone",
+    "caveSeed": 2606840857,
+    "objectSeed": 3647866,
+    "mountainLevels": 4,
+    "streetVariation": 48,
+    "physicalStairs": true,
+    "highlandBrush": "mountain top ground",
+    "settlementAnchors": [
+      {
+        "x": 184,
+        "y": 179
+      }
+    ],
+    "heightmap": "../scenarios/highland_village/height.png",
+    "biomeHints": "../scenarios/highland_village/biomes.png",
+    "landMask": "../scenarios/highland_village/land.png",
+    "catalog": "../profiles/1098/interior_buildings.json",
+    "objectProfile": "../profiles/1098/objects_natural.json",
+    "caveEntrances": 6,
+    "caveChambers": 24,
+    "wildernessCaveEntry": true,
+    "mountainPasses": true,
+    "staggeredLots": true,
+    "terrainAwareLots": true,
+    "caveFill": 53
+  },
+  "useSelection": false,
+  "pipeline": {
+    "borderize": true,
+    "randomize": true,
+    "walls": true
+  },
+  "doodads": {
+    "enabled": true,
+    "density": 13
+  }
+}

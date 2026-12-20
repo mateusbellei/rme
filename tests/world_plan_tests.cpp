@@ -730,8 +730,30 @@ static void TestComposedPlaces() {
 	Check(crossing && Fingerprint(plan)!=Fingerprint(replay),"Pass option must create actual road tiles through a blocking ridge");
 }
 
+static void TestSeparatedRoadNetworks() {
+	Settings s;
+	s.width = s.height = 128;
+	s.riverCount = s.buildingsPerSettlement = 0;
+	s.settlementCount = 3;
+	s.settlementAnchors = {{30, 20}, {64, 60}, {30, 98}};
+	GeographyInput input;
+	input.elevation.assign(128 * 128, 6000);
+	input.biomes.assign(128 * 128, Terrain::Grass);
+	for (int y = 0; y < 128; ++y)
+		for (int x = 44; x <= 50; ++x) input.biomes[y * 128 + x] = Terrain::Mountain;
+	Plan plan;
+	std::string error;
+	Check(Build(s, plan, error, nullptr, &input) && Validate(plan).valid, "Split valley must build");
+	const auto& cells = plan.FindLayer(0)->cells;
+	for (int y = 23; y < 96; ++y)
+		Check(cells[y * 128 + 30].terrain == Terrain::Road, "A nearer unreachable town must not strand the other two plazas");
+	for (int y = 0; y < 128; ++y)
+		Check(cells[y * 128 + 47].terrain != Terrain::Road, "Roads cannot cut a disabled mountain pass");
+}
+
 int main() {
 	try {
+		TestSeparatedRoadNetworks();
 		TestComposedPlaces();
 		TestRoofsStairsAndHighlands();
 		TestRegionalArchitecture();

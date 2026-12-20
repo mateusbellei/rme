@@ -626,17 +626,20 @@ namespace WorldGen {
 					plan.settlements.push_back(town);
 				}
 			}
-			// A minimum-distance tree avoids redundant roads and connects every reachable town.
+			// Grow one tree per routable region. A failed A* exhausts the region,
+			// so its visited set also tells us which other plazas can be reached.
 			std::vector<bool> joined(plan.settlements.size(), false);
+			std::vector<bool> reachable(joined.size(), true);
+			int regionStart = 0;
 			if (!joined.empty()) {
 				joined[0] = true;
 			}
-			for (size_t pass = 1; pass < joined.size(); ++pass) {
+			for (size_t count = 1; count < joined.size();) {
 				int bestA = -1, bestB = -1, best = std::numeric_limits<int>::max();
 				for (int a = 0; a < int(joined.size()); ++a) {
-					if (joined[a]) {
+					if (joined[a] && reachable[a]) {
 						for (int b = 0; b < int(joined.size()); ++b) {
-							if (!joined[b]) {
+							if (!joined[b] && reachable[b]) {
 								const auto p = plan.settlements[a].center, q = plan.settlements[b].center;
 								const int distance = std::abs(p.x - q.x) + std::abs(p.y - q.y);
 								if (distance < best) {
@@ -649,12 +652,22 @@ namespace WorldGen {
 					}
 				}
 				if (bestB < 0) {
-					break;
+					while (joined[regionStart]) ++regionStart;
+					for (size_t i = 0; i < joined.size(); ++i) reachable[i] = !joined[i];
+					joined[regionStart] = true;
+					++count;
+					plan.warnings.push_back("A separate settlement road network is required by water or impassable terrain.");
+					continue;
 				}
 				if (!Road(plan, plan.settlements[bestA].center, plan.settlements[bestB].center, control)) {
-					plan.warnings.push_back("Settlements on separate land components cannot be connected without a sea crossing.");
+					for (size_t i = 0; i < joined.size(); ++i) {
+						const size_t index = plan.Index(plan.settlements[i].center);
+						reachable[i] = control.roadVisited[index] == control.roadSearch;
+					}
+					continue;
 				}
 				joined[bestB] = true;
+				++count;
 			}
 			for (int t = 0; t < int(plan.settlements.size()); ++t) {
 				control.Poll();

@@ -236,7 +236,8 @@ static bool StageRecipe(const wxString& path, const GenerationSpec& spec, wxStri
 
 	json::mObject root = MakeObject();
 	if (spec.world.highlandBrushName.find(wxUniChar(0)) != wxString::npos || spec.world.highlandBrushName.utf8_string().size() > 128 || std::any_of(spec.world.stairItems.begin(),spec.world.stairItems.end(),[](int id){return id<0 || id>65535;})) { error="Invalid highland brush or physical stair IDs."; return false; }
-	root["version"] = json::mValue(4);
+	// Older editors silently ignore maxBridgeSpan. Refuse that lossy replay.
+	root["version"] = json::mValue(spec.world.settings.maxBridgeSpan > 0 ? 5 : 4);
 	if (paths == PathMode::RelativeToRecipe) {
 		root["pathBase"] = json::mValue("recipe");
 	}
@@ -528,7 +529,7 @@ bool ProceduralRecipe::Load(const wxString& path, GenerationSpec& result, wxStri
 	int recipeVersion = 3;
 	const auto version = object.find("version");
 	if (version != object.end()) {
-		if (version->second.type() != json::int_type || version->second.get_int64() < 1 || version->second.get_int64() > 4) {
+		if (version->second.type() != json::int_type || version->second.get_int64() < 1 || version->second.get_int64() > 5) {
 			error = "Unsupported recipe version.";
 			return false;
 		}
@@ -644,7 +645,7 @@ bool ProceduralRecipe::Load(const wxString& path, GenerationSpec& result, wxStri
 	}
 
 	const auto versionIt = object.find("version");
-	if (versionIt != object.end() && (versionIt->second.type() != json::int_type || versionIt->second.get_int64() < 1 || versionIt->second.get_int64() > 4)) {
+	if (versionIt != object.end() && (versionIt->second.type() != json::int_type || versionIt->second.get_int64() < 1 || versionIt->second.get_int64() > 5)) {
 		error = "Unsupported recipe version.";
 		return false;
 	}

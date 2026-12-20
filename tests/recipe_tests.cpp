@@ -77,6 +77,12 @@ static void TestRecipes() {
 		restored.world.settings.staggeredLots && restored.world.settings.settlementLayout == WorldGen::SettlementLayout::Organic,
 		"Staggered lots must survive recipe export and reload");
 	Check(ProceduralRecipe::Save(file, original, error), "World recipe must save");
+	{
+		std::ifstream input(path);
+		json::mValue root;
+		Check(json::read(input, root) && root.get_obj().at("version").get_int() == 5,
+			"Older readers must reject bridge recipes instead of replaying them without crossings");
+	}
 	auto invalidSize = original;
 	invalidSize.region.width = 16;
 	Check(!ProceduralRecipe::Save(file, invalidSize, error) && !error.empty(),
@@ -119,7 +125,7 @@ static void TestRecipes() {
 	Check(ProceduralRecipe::Save(unicodeFile, original, error) && ProceduralRecipe::Load(unicodeFile, loaded, error), "Recipe paths must support Unicode on Windows and Linux");
 	std::filesystem::remove(unicodePath);
 	for (const char* malformed : {
-			 R"({"version":99})", R"({"source":"world","world":{"caveEntrances":17}})", R"({"source":"world","world":{"relief":"unknown"}})", R"({"source":"world","world":{"biomeDetail":101}})", R"({"world":{"wallBrush":"stone\u0000other"}})", "{} trailing", "{} {}", R"({"pathBase":"unknown"})", R"({"legend":"bad\u0000path"})", R"({"world":{"heightmap":"bad\u0000path"}})", R"({"source":false})", R"({"preset":"typo"})", R"({"region":[]})", R"({"seed":1,"useSelection":0})", R"({"referenceWeight":101})", R"({"doodads":{"density":4294967296}})", R"({"doodads":{"enabled":1}})", R"({"pipeline":{"borderize":"yes"}})", R"({"seed":4294967296})", R"({"seed":1.5})",
+			 R"({"version":6})", R"({"source":"world","world":{"caveEntrances":17}})", R"({"source":"world","world":{"relief":"unknown"}})", R"({"source":"world","world":{"biomeDetail":101}})", R"({"world":{"wallBrush":"stone\u0000other"}})", "{} trailing", "{} {}", R"({"pathBase":"unknown"})", R"({"legend":"bad\u0000path"})", R"({"world":{"heightmap":"bad\u0000path"}})", R"({"source":false})", R"({"preset":"typo"})", R"({"region":[]})", R"({"seed":1,"useSelection":0})", R"({"referenceWeight":101})", R"({"doodads":{"density":4294967296}})", R"({"doodads":{"enabled":1}})", R"({"pipeline":{"borderize":"yes"}})", R"({"seed":4294967296})", R"({"seed":1.5})",
 			 R"({"source":"world","world":{"caveDepth":9}})",
 			 R"({"source":"world","world":{"seaLevel":4294967296}})",
 			 R"({"source":"world","world":{"shape":"typo"}})",
@@ -171,7 +177,8 @@ static void TestRelativeRecipes() {
 	{
 		std::ifstream file(recipe);
 		json::mValue root;
-		Check(json::read(file, root), "Saved relative recipe must be valid JSON");
+		Check(json::read(file, root) && root.get_obj().at("version").get_int() == 4,
+			"Recipes without bridges must stay compatible with version 4 readers");
 		Check(root.get_obj().at("pathBase").get_str() == "recipe" && root.get_obj().at("world").get_obj().at("heightmap").get_str() == "assets/height.png", "Relative saves must mark their base and avoid machine-specific absolute paths for neighboring assets");
 	}
 	std::filesystem::copy_file(recipe, moved / "recipe.json", std::filesystem::copy_options::overwrite_existing);
@@ -616,7 +623,7 @@ int main() {
 		TestRecipes();
 		TestScopedRandom();
 		TestCatalogJson();
-		std::cout << "PASS: v3/v4 recipes, uint32 seeds, target origins, malformed inputs and scoped brush RNG\n";
+		std::cout << "PASS: v3/v4/v5 recipes, uint32 seeds, target origins, malformed inputs and scoped brush RNG\n";
 		return 0;
 	} catch (const std::exception& e) {
 		std::cerr << "FAIL: " << e.what() << '\n';

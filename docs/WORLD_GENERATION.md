@@ -139,9 +139,8 @@ and wall brush randomness uses per-cell scoped seeds that restore the global
 editor RNG. No partially prepared result is committed on validation failure.
 
 Editor application defaults to 1,048,576 non-void tiles; larger semantic plans remain
-available through the standalone planner. Recipe version 4 saves world options,
-target origins and the complete uint32 seed; existing version-3 recipes remain
-loadable. `example_continent.json` and `example_world_layers.json` are generic
+available through the standalone planner. Versions 4 and 5 save world options,
+target origins and the complete uint32 seed. Older recipes remain loadable. `example_continent.json` and `example_world_layers.json` are generic
 starting points. Enable **Doodads** to decorate terrain using brushes from the
 active client and keyword groups in `biome_doodads.json`.
 
@@ -954,6 +953,12 @@ The planner first places buildings and stairs. It then looks for short, straight
 crossings between areas with plazas or surface landings. It can leave regions
 separate when no crossing fits. Inspect both the warning and the road counts.
 The editable land PNG preserves ocean beneath these decks.
+
+Saving with a positive span writes recipe version 5. Older editors reject the
+file instead of silently dropping the bridges. Without these crossings the
+writer still uses version 4. The current reader also accepts early version 4
+recipes with a positive span and upgrades them on save. The planner's
+`algorithmVersion` remains 1.
 
 The editor preview and the diagnostic plan JSON (under `counts`) report
 

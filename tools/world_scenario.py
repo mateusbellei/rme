@@ -227,7 +227,7 @@ def compile_scenario(profile_path, output, size, seed, legend, catalog, objects=
                  catalog=relative(catalog))
     if objects:
         world["objectProfile"] = relative(objects)
-    recipe = dict(version=4, source="world", pathBase="recipe", seed=seed,
+    recipe = dict(version=5 if world.get("maxBridgeSpan", 0) else 4, source="world", pathBase="recipe", seed=seed,
                   region=dict(originX=0, originY=0, width=size, height=size, z=7),
                   legend=relative(legend), world=world, useSelection=False,
                   pipeline=dict(borderize=True, randomize=True, walls=True),

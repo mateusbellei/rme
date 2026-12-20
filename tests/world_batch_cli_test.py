@@ -462,6 +462,20 @@ def main():
         dangerous=json.loads(json.dumps(result));dangerous["objectBrushUsage"]={"</script><script>alert(1)</script>":1}
         page=quality.render(dangerous)
         assert "</script><script>alert(1)</script>" not in page and "\\u003c/script" in page
+        # Exercise furnished upper rooms and four connected cave floors in the real editor.
+        interiors = command.copy()
+        interiors[2] = str(source / "data/procedural/recipes/example_interior_highlands_1098.json")
+        interior_dir = Path(temporary) / "interior-highlands"
+        interiors[6] = str(interior_dir)
+        generated = subprocess.run(interiors + ["--no-previews"], cwd=temporary, capture_output=True,
+                                   text=True, errors="replace", timeout=60)
+        assert generated.returncode == 0, generated.stdout + generated.stderr
+        inside = json.loads((interior_dir / "generation.json").read_text())
+        layout = json.loads((interior_dir / "plan.json").read_text())
+        assert inside["verifiedOTBM"] and not inside["skippedFurniture"] and not inside["objectBrushRejected"]
+        assert inside["furniture"] >= 200 and inside["stairEndpoints"] and inside["roofTiles"]
+        assert len(layout["layers"]) == 9 and layout["counts"]["caveComponents"] == 4
+        assert len(layout["buildings"]) == 14 and len({b["blueprint"] for b in layout["buildings"]}) == 5
         # Public composed village exercises actual directional roof IDs, districts and cave rooms.
         composed_command=command.copy();composed_command[2]=str(source/"data/procedural/recipes/example_composed_town_1098.json")
         composed_command[6]=str(Path(temporary)/"composed-town");composed_command.extend(["--no-previews"])

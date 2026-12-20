@@ -147,6 +147,9 @@ namespace WorldGen {
 		// Surface drainage graph: downstream index, -1 for ocean/boundary outlet.
 		std::vector<int> drainage;
 		std::vector<uint32_t> flow;
+		// Export metadata only. Construction can cover authored ground, but the
+		// same finished world must keep its fingerprint and OTBM description.
+		std::vector<Terrain> appliedBiomeHints;
 		Layer* FindLayer(int offsetZ);
 		const Layer* FindLayer(int offsetZ) const;
 		bool Contains(Point p) const;

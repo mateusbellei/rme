@@ -67,6 +67,13 @@ static void TestRecipes() {
 	original.world.protectExisting = false;
 	original.imageMask.legendPath = "custom-world.json";
 	wxString error;
+	auto staggered = original;
+	staggered.world.settings.settlementLayout = WorldGen::SettlementLayout::Organic;
+	staggered.world.settings.staggeredLots = true;
+	GenerationSpec restored;
+	Check(ProceduralRecipe::Save(file, staggered, error) && ProceduralRecipe::Load(file, restored, error) &&
+		restored.world.settings.staggeredLots && restored.world.settings.settlementLayout == WorldGen::SettlementLayout::Organic,
+		"Staggered lots must survive recipe export and reload");
 	Check(ProceduralRecipe::Save(file, original, error), "World recipe must save");
 	GenerationSpec loaded;
 	Check(ProceduralRecipe::Load(file, loaded, error), "World recipe must load");

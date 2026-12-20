@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
 		const std::string prefix = argc > 1 ? argv[1] : "world";
 		WorldGen::Settings settings;
 		if (argc > 9 || (argc == 2 && std::string(argv[1]) == "--help")) {
-			const char* usage = "Usage: rme_world_plan [prefix] [uint32 seed] [size] [organic|blocks] [buildings] [smooth|ridges] [biome detail 0-100] [default|terrain|diverse|regional]";
+			const char* usage = "Usage: rme_world_plan [prefix] [uint32 seed] [size] [organic|blocks|staggered] [buildings] [smooth|ridges] [biome detail 0-100] [default|terrain|diverse|regional]";
 			if (argc == 2) {
 				std::cout << usage << '\n';
 				return 0;
@@ -40,9 +40,10 @@ int main(int argc, char** argv) {
 		settings.width = settings.height = argc > 3 ? Number<int>(argv[3]) : 256;
 		if (argc > 4) {
 			const std::string layout = argv[4];
-			if (layout != "organic" && layout != "blocks") {
-				throw std::runtime_error("Layout must be organic or blocks");
+			if (layout != "organic" && layout != "blocks" && layout != "staggered") {
+				throw std::runtime_error("Layout must be organic, blocks or staggered");
 			}
+			settings.staggeredLots = layout == "staggered";
 			settings.settlementLayout = layout == "blocks" ? WorldGen::SettlementLayout::Blocks : WorldGen::SettlementLayout::Organic;
 		}
 		if (argc > 5) {

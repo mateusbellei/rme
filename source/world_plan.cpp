@@ -387,8 +387,10 @@ namespace WorldGen {
 			return !IsWater(cell.terrain) && cell.terrain != Terrain::Mountain && !(cell.flags & (Reserved | Wall));
 		}
 
+		using RoadChanges = std::vector<std::pair<int, Cell>>;
+
 		// Weighted shortest paths avoid mountains and water; rivers may be bridged.
-		bool Road(Plan& plan, Point from, Point to, Control& control) {
+		bool Road(Plan& plan, Point from, Point to, Control& control, RoadChanges* changes = nullptr) {
 			const auto& s = plan.settings;
 			auto& cells = plan.layers[0].cells;
 			const int start = int(plan.Index(from)), end = int(plan.Index(to));
@@ -458,7 +460,9 @@ namespace WorldGen {
 						if (!Inside(nx, ny, s.width, s.height)) {
 							continue;
 						}
-						Cell& c = cells[size_t(ny) * s.width + nx];
+						const int index = ny * s.width + nx;
+						Cell& c = cells[index];
+						const Cell before = c;
 						if (c.terrain == Terrain::River) {
 							c.terrain = Terrain::Bridge;
 						} else if ((DryBuildable(c) || (s.mountainPasses && c.terrain==Terrain::Mountain && !(c.flags & Reserved))) && c.terrain != Terrain::Plaza) {
@@ -466,6 +470,9 @@ namespace WorldGen {
 						}
 						if (c.terrain == Terrain::Road || c.terrain == Terrain::Bridge) {
 							c.flags |= Reserved;
+						}
+						if (changes && (before.terrain != c.terrain || before.flags != c.flags)) {
+							changes->emplace_back(index, before);
 						}
 					}
 				}
@@ -705,6 +712,7 @@ namespace WorldGen {
 					return false;
 				}
 				// Organic radial lots or compact street blocks, always connected to the plaza.
+				RoadChanges pendingRoad;
 				auto lots=SettlementLots(plan,town,t+1);
                 if(s.terrainAwareLots) {
                     // Snapshot scores before placing any building in this town. Avoid
@@ -831,7 +839,17 @@ namespace WorldGen {
 					}
 					bool access = false;
 					if (s.settlementLayout == SettlementLayout::Blocks && plan.Contains(slot.frontage) && plan.Contains(slot.junction)) {
-						access = Road(plan, slot.junction, town.center, control) && Road(plan, slot.frontage, slot.junction, control) && Road(plan, approach, slot.frontage, control);
+						// Later legs must see the cheaper roads laid by earlier legs. A failed
+						// search paints nothing, so only the first two legs can need rollback.
+						pendingRoad.clear();
+						access = Road(plan, slot.junction, town.center, control, &pendingRoad) &&
+							Road(plan, slot.frontage, slot.junction, control, &pendingRoad) &&
+							Road(plan, approach, slot.frontage, control);
+						if (!access) {
+							for (auto it = pendingRoad.rbegin(); it != pendingRoad.rend(); ++it) {
+								cells[it->first] = it->second;
+							}
+						}
 					} else if (s.settlementLayout == SettlementLayout::Organic) {
 						access = Road(plan, approach, town.center, control);
 					}

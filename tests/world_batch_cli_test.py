@@ -482,6 +482,45 @@ def main():
             elif node[0]==6:roof_ids.add(struct.unpack_from("<H",node,1)[0])
         assert len(roof_ids & {926,927,929,936,937,939,946,947,948,956,957,958})>=3
         print("PASS: composed village, role districts, directional roof materials and connected multi-floor caverns")
+        # Inspect the final serialized interiors on every occupied floor.
+        rooms = command.copy()
+        rooms[2] = str(source / "data/procedural/recipes/example_village_rooms_1098.json")
+        rooms_dir = Path(temporary) / "village-rooms"
+        rooms[6] = str(rooms_dir)
+        generated = subprocess.run(rooms + ["--no-previews"], cwd=temporary, capture_output=True,
+                                   text=True, errors="replace", timeout=60)
+        assert generated.returncode == 0, generated.stdout + generated.stderr
+        furnished = json.loads((rooms_dir / "generation.json").read_text())
+        layout = json.loads((rooms_dir / "plan.json").read_text())
+        assert furnished["verifiedOTBM"] and not furnished["objectBrushRejected"]
+        assert furnished["furniture"] == 294 and not furnished["skippedFurniture"] and not furnished["relocatedFurniture"]
+        assert len(layout["buildings"]) == 14 and sum(b["levels"] for b in layout["buildings"]) == 42
+        items = {}
+        for node, parents in otbm_nodes((rooms_dir / "world.otbm").read_bytes()):
+            if node[0] != 6 or parents[-1][0] not in (5, 14):
+                continue
+            x, y, z = struct.unpack_from("<HHB", parents[-2], 1)
+            key = x + parents[-1][1], y + parents[-1][2], z
+            items.setdefault(key, set()).add(struct.unpack_from("<H", node, 1)[0])
+        for building in layout["buildings"]:
+            x, y, _ = building["origin"]
+            kind = building["blueprint"]
+            for level in range(building["levels"]):
+                contents = set()
+                for tx in range(x + 1, x + building["width"] - 1):
+                    for ty in range(y + 1, y + building["height"] - 1):
+                        contents.update(items.get((tx, ty, 7 - level), ()))
+                assert contents & {1650, 1651, 1652, 1653}, (kind, level, "missing seating")
+                if kind == "training_pavilion":
+                    assert 5787 in contents  # Training target.
+                else:
+                    assert {7273, 7274, 7275, 7276} <= contents  # Complete stone table.
+                if kind == "market_hall" and level == 0:
+                    assert {3695, 3696} <= contents  # Lit cauldron.
+                if kind == "civic_hall" and level == 2:
+                    assert contents & {5915, 5916}  # Throne.
+                assert bool(contents & {1754, 1755, 1756, 1757}) == (kind in {"townhouse", "rural_lodge"})
+        print("PASS: 42 occupied floors with seating, role-specific objects and complete composite tables")
         # Interpret the actual loaded client/map, without changing its generated OTBM.
         reviewed=composed_command.copy();reviewed[6]=str(Path(temporary)/"reviewed-existing")
         reviewed.extend(["--review-existing",str(source/"data/procedural/profiles/1098/existing_map.json")])

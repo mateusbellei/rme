@@ -370,6 +370,16 @@ functions automatically. Interiors can be authored in the construction catalog.
 
 ## Authored interiors
 
+Open `example_village_rooms_1098.json` with the 10.98 materials to inspect
+14 buildings, each with three furnished floors. The catalog
+`profiles/1098/village_rooms.json` groups chairs with tables, keeps beds
+in lodging, and assigns a throne to the civic hall, lit cauldrons to markets
+and targets to training pavilions. Doors, landings and rotation-specific
+brush footprints have clearance. Compare the terrain overlay with construction
+roles. Cyan marks planned furniture anchors. One composite may place multiple
+items in the saved OTBM. The CLI regression reads the actual items on all
+42 occupied floors and checks the expected furniture by building type.
+
 A template may include `objects`, each anchored at an interior `.` cell:
 
 ```json

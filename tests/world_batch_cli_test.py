@@ -519,7 +519,10 @@ def main():
                     assert {3695, 3696} <= contents  # Lit cauldron.
                 if kind == "civic_hall" and level == 2:
                     assert contents & {5915, 5916}  # Throne.
-                assert bool(contents & {1754, 1755, 1756, 1757}) == (kind in {"townhouse", "rural_lodge"})
+                if kind in {"townhouse", "rural_lodge"}:
+                    assert {1754, 1755} <= contents or {1760, 1761} <= contents, (kind, level, "incomplete bed")
+                else:
+                    assert contents.isdisjoint({1754, 1755, 1760, 1761}), (kind, level, "bed outside lodging")
         print("PASS: 42 occupied floors with seating, role-specific objects and complete composite tables")
         # Interpret the actual loaded client/map, without changing its generated OTBM.
         reviewed=composed_command.copy();reviewed[6]=str(Path(temporary)/"reviewed-existing")
@@ -535,12 +538,13 @@ def main():
         profile_dir = source / "data/procedural/profiles/1098"
         bindings = json.loads((profile_dir / "existing_map.json").read_text(encoding="utf-8"))["grounds"]
         floors = {entry["brush"] for entry in bindings if "brush" in entry and entry["terrain"] == "building"}
-        for catalog in profile_dir.glob("*buildings*.json"):
-            templates = json.loads(catalog.read_text(encoding="utf-8"))["templates"]
+        for catalog in profile_dir.glob("*.json"):
+            templates = json.loads(catalog.read_text(encoding="utf-8")).get("templates", [])
             for template in templates:
-                floor = template.get("materials", {}).get("floor")
-                if floor:
-                    assert floor in floors, (catalog.name, floor)
+                for material in [template.get("materials", {}), *template.get("floorMaterials", [])]:
+                    floor = material.get("floor")
+                    if floor:
+                        assert floor in floors, (catalog.name, template["id"], floor)
         # Patch constraints must affect actual placement, including shoreline distance.
         constraint_profile = Path(temporary) / "constrained-objects.json"
         for limit in (0, 5):
